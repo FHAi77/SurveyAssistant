@@ -216,3 +216,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Survey Assistant specific
+data/
+*.db
+node_modules/
+dist/
+dist-electron/
+electron/node_modules/
+__pycache__/
+*.pyc
+.env

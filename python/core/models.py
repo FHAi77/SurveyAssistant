@@ -1,0 +1,97 @@
+# -*- coding: utf-8 -*-
+"""
+SQLAlchemy ORM 数据模型定义
+
+作者: zhandi1949@gmail.com wx:fhai7890
+
+定义数据库表结构和关系
+"""
+from datetime import datetime
+from typing import Optional
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, JSON
+from sqlalchemy.orm import relationship
+
+from core.database import Base
+
+
+class Task(Base):
+    """任务数据模型"""
+    __tablename__ = "tasks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False)
+    url = Column(Text, nullable=False)
+    count = Column(Integer, nullable=False, default=1)
+    country = Column(String(10), nullable=False)
+    profile_id = Column(Integer, nullable=True)
+    proxy_id = Column(Integer, nullable=True)
+    status = Column(String(20), nullable=False, default="pending")
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    browsers = relationship("Browser", back_populates="task")
+
+
+class Profile(Base):
+    """用户画像数据模型"""
+    __tablename__ = "profiles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False, unique=True)
+    country = Column(String(10), nullable=False)
+    language = Column(String(20), nullable=False, default="en-US")
+    timezone = Column(String(50), nullable=True)
+    traits = Column(Text, nullable=False, default="{}")
+    is_active = Column(Integer, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Browser(Base):
+    """浏览器实例数据模型"""
+    __tablename__ = "browsers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False)
+    profile_uuid = Column(String(100), nullable=True)
+    debug_port = Column(Integer, nullable=True)
+    ws_endpoint = Column(String(500), nullable=True)
+    status = Column(String(20), nullable=False, default="created")
+    country = Column(String(10), nullable=True)
+    error_message = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    closed_at = Column(DateTime, nullable=True)
+
+    task = relationship("Task", back_populates="browsers")
+
+
+class Proxy(Base):
+    """代理配置数据模型"""
+    __tablename__ = "proxies"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    country = Column(String(10), nullable=False)
+    protocol = Column(String(10), nullable=False, default="socks5")
+    host = Column(String(200), nullable=False)
+    port = Column(Integer, nullable=False)
+    username = Column(String(200), nullable=True)
+    password = Column(String(200), nullable=True)
+    is_active = Column(Integer, default=1)
+    fail_count = Column(Integer, default=0)
+    last_used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Log(Base):
+    """日志条目数据模型"""
+    __tablename__ = "logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, nullable=True)
+    browser_id = Column(Integer, nullable=True)
+    level = Column(String(10), nullable=False)
+    message = Column(Text, nullable=False)
+    metadata = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)

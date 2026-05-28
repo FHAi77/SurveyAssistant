@@ -1,0 +1,45 @@
+{
+  "name": "survey-assistant",
+  "version": "0.1.0",
+  "description": "AI Survey Automation Platform",
+  "main": "src/main.js",
+  "scripts": {
+    "dev": "node -e \"require('child_process').execSync('chcp 65001', {stdio:'inherit'}); require('child_process').execSync('electron . --dev', {stdio:'inherit'});\"",
+    "build": "electron-builder",
+    "build:win": "electron-builder --win"
+  },
+  "author": "Survey Assistant Team",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^28.1.0",
+    "electron-builder": "^24.9.1",
+    "chokidar": "^3.5.3"
+  },
+  "dependencies": {
+    "electron-log": "^5.0.1"
+  },
+  "build": {
+    "appId": "com.surveyassistant.app",
+    "productName": "Survey Assistant",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Survey Assistant"
+    }
+  }
+}

@@ -1,0 +1,81 @@
+# -*- coding: utf-8 -*-
+"""
+应用配置管理模块
+
+作者: zhandi1949@gmail.com wx:fhai7890
+
+负责加载和管理应用程序的所有配置项
+"""
+from pathlib import Path
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class ProxyCountry(BaseModel):
+    """单个国家的代理配置"""
+    code: str
+    protocol: str = "socks5"
+    host: str = ""
+    port: int = 0
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+
+class ProxyConfig(BaseModel):
+    """代理配置"""
+    enabled: bool = True
+    timeout: int = 30
+    retry_times: int = 3
+    countries: List[ProxyCountry] = Field(default_factory=list)
+
+
+class OctoConfig(BaseModel):
+    """Octo Browser 浏览器配置"""
+    api_url: str = "http://localhost:58888"
+    max_profiles: int = 20
+    launch_timeout: int = 60
+
+
+class VLMConfig(BaseModel):
+    """VLM (视觉语言模型) 配置"""
+    provider: str = "aliyun"
+    api_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key: str = ""
+    model: str = "qwen3.5-plus"
+    timeout: int = 60
+
+
+class LLMConfig(BaseModel):
+    """LLM (大语言模型) 配置 - 用于画像生成"""
+    provider: str = "aliyun"
+    api_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key: str = ""
+    model: str = "deepseek-v3.2"
+    timeout: int = 30
+
+
+class AppConfig(BaseModel):
+    """应用程序基础配置"""
+    http_port: int = 7898
+    log_level: str = "INFO"
+    max_concurrent_browsers: int = 5
+    browser_launch_delay: int = 2
+
+
+class DatabaseConfig(BaseModel):
+    """数据库配置"""
+    path: str = "data/survey_assistant.db"
+
+
+class Settings(BaseModel):
+    """主配置容器"""
+    octo: OctoConfig = Field(default_factory=OctoConfig)
+    vlm: VLMConfig = Field(default_factory=VLMConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    app: AppConfig = Field(default_factory=AppConfig)
+    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    proxy: ProxyConfig = Field(default_factory=ProxyConfig)
+
+
+# 全局配置实例
+settings = Settings()
