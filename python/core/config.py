@@ -67,6 +67,14 @@ class DatabaseConfig(BaseModel):
     path: str = "data/survey_assistant.db"
 
 
+class LicenseConfig(BaseModel):
+    """授权验证配置"""
+    server_url: str = "https://license.fhai777.top"
+    software_name: str = "SQIA"  # 必须与授权服务器支持的软件名称一致
+    offline_grace_hours: int = 24
+    auto_verify_on_startup: bool = True
+
+
 class Settings(BaseModel):
     """主配置容器"""
     octo: OctoConfig = Field(default_factory=OctoConfig)
@@ -75,6 +83,7 @@ class Settings(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     proxy: ProxyConfig = Field(default_factory=ProxyConfig)
+    license: LicenseConfig = Field(default_factory=LicenseConfig)
 
 
 # 全局配置实例

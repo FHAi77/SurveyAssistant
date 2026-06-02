@@ -34,7 +34,8 @@ if sys.platform == 'win32':
 from core.config import settings
 from core.database import create_tables
 from core.octo.manager import octo_manager
-from api import tasks, browsers, settings as settings_api
+from core.license import license_client
+from api import tasks, browsers, settings as settings_api, license as license_api
 from core.log_handler import setup_logging
 
 # 配置日志系统（文件存储，每天一个文件）
@@ -76,6 +77,23 @@ async def lifespan(app: FastAPI):
     # 初始化数据库
     await create_tables()
     logger.info("数据库初始化完成")
+
+    # 检查授权状态
+    if settings.license.auto_verify_on_startup:
+        logger.info("正在检查授权状态...")
+        try:
+            status = license_client.get_status()
+            if status.get("valid"):
+                logger.info(f"授权有效 - 类型: {status.get('type', 'unknown')}, 过期时间: {status.get('expire_at', 'unknown')}")
+            else:
+                reason = status.get("reason", "unknown")
+                logger.warning(f"授权无效 - 原因: {reason}")
+                if reason == "NOT_ACTIVATED":
+                    logger.warning("系统尚未激活，请先使用授权码激活")
+                elif reason == "EXPIRED":
+                    logger.warning("授权已过期，请续期")
+        except Exception as e:
+            logger.warning(f"授权检查失败: {e}")
 
     # 检查 Octo Browser 连接状态
     try:
@@ -164,6 +182,7 @@ app.add_middleware(
 app.include_router(tasks.router, prefix="/api/v1")
 app.include_router(browsers.router, prefix="/api/v1")
 app.include_router(settings_api.router, prefix="/api/v1")
+app.include_router(license_api.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
@@ -175,12 +194,27 @@ async def health_check():
     except Exception:
         pass
 
+    # 检查授权状态
+    license_status = {"activated": False, "valid": False}
+    try:
+        license_info = license_client.get_license_info()
+        license_status = {
+            "activated": license_info["is_activated"],
+            "valid": not license_info["is_expired"] if license_info["expire_at"] else False,
+            "type": license_info["license_type"],
+            "expire_at": license_info["expire_at"],
+            "days_remaining": license_info["days_remaining"]
+        }
+    except Exception:
+        pass
+
     return {
         "success": True,
         "data": {
             "status": "healthy",
             "octo_connected": octo_status,
-            "database": "ok"
+            "database": "ok",
+            "license": license_status
         }
     }
 

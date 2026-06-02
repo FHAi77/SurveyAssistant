@@ -19,7 +19,9 @@ const state = {
   editingVlm: false,
   editingOcto: false,
   editingApp: false,
-  darkMode: false  // 主题模式
+  darkMode: false,  // 主题模式
+  licenseInfo: null,  // 授权信息
+  licenseChecked: false  // 是否已检查授权
 };
 
 // API helper
@@ -572,6 +574,10 @@ function navigateTo(page, param = null) {
       content.innerHTML = param ? renderTaskDetailPage(param) : renderTasksPage();
       if (!param) loadTasks();
       else loadTaskDetail(param);
+      break;
+    case 'license':
+      content.innerHTML = renderLicensePage();
+      loadLicenseInfo();
       break;
     case 'settings':
       content.innerHTML = renderSettingsPage();
@@ -1132,6 +1138,204 @@ async function init() {
     }
     updateStatusIndicators();
   }, 10000);
+}
+
+// ============== License Page ==============
+
+function renderLicensePage() {
+  return `
+    <div class="license-container">
+      <div class="license-card">
+        <h1 class="license-title">🔐 授权激活</h1>
+        <p class="license-subtitle">新用户可享受 3 天免费试用期</p>
+        
+        <div id="licenseStatus">
+          <div class="license-status trial">
+            <div class="license-status-icon">⏳</div>
+            <div class="license-status-title">正在检查授权状态...</div>
+            <div class="license-status-desc">请稍候</div>
+          </div>
+        </div>
+
+        <div class="license-qr-section">
+          <img src="qr.jpg" alt="支付二维码" class="license-qr">
+        </div>
+
+        <div class="license-contact">
+          <div class="license-contact-text">
+            📱 扫码支付后，联系微信：<strong>fhai78988</strong> 获取授权码
+          </div>
+          <div style="margin-top: 8px; font-size: 12px; color: #666;">
+            备注：<strong>sa 30天/90天/365天</strong>
+          </div>
+        </div>
+
+        <div class="license-pricing">
+          <div class="pricing-card">
+            <div class="pricing-days">30天卡</div>
+            <div class="pricing-price">¥68</div>
+          </div>
+          <div class="pricing-card">
+            <div class="pricing-days">90天卡</div>
+            <div class="pricing-price">¥168</div>
+          </div>
+          <div class="pricing-card">
+            <div class="pricing-days">年卡</div>
+            <div class="pricing-price">¥388</div>
+          </div>
+        </div>
+
+        <div class="license-input-section">
+          <input type="text" 
+                 id="licenseKeyInput" 
+                 class="license-input" 
+                 placeholder="请输入授权码 (如: trial_XXXXXXXXXXXX)"
+                 maxlength="100">
+          <button class="btn btn-primary license-btn" onclick="activateLicense()">
+            立即激活
+          </button>
+        </div>
+      </div>
+
+      <div class="license-card" id="licenseDetails" style="display: none;">
+        <h3 class="card-title">授权详情</h3>
+        <div class="license-info-grid">
+          <div class="license-info-item">
+            <div class="license-info-label">机器码</div>
+            <div class="license-info-value" id="machineId">-</div>
+          </div>
+          <div class="license-info-item">
+            <div class="license-info-label">授权类型</div>
+            <div class="license-info-value" id="licenseType">-</div>
+          </div>
+          <div class="license-info-item">
+            <div class="license-info-label">过期时间</div>
+            <div class="license-info-value" id="expireAt">-</div>
+          </div>
+          <div class="license-info-item">
+            <div class="license-info-label">剩余天数</div>
+            <div class="license-info-value" id="daysRemaining">-</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function loadLicenseInfo() {
+  try {
+    const response = await api('/license/info');
+    // API 直接返回数据，不需要解包
+    state.licenseInfo = response;
+    state.licenseChecked = true;
+    updateLicenseUI();
+  } catch (error) {
+    console.error('加载授权信息失败:', error);
+    showLicenseStatus('error', '加载失败', '无法获取授权信息，请检查网络连接');
+  }
+}
+
+function updateLicenseUI() {
+  const info = state.licenseInfo;
+  if (!info) return;
+
+  if (info.is_activated) {
+    if (info.is_expired) {
+      showLicenseStatus('expired', '授权已过期', '请购买新的授权码继续使用');
+    } else {
+      showLicenseStatus('activated', '授权有效', `剩余 ${info.days_remaining} 天`);
+    }
+    
+    // 显示详情
+    document.getElementById('licenseDetails').style.display = 'block';
+    document.getElementById('machineId').textContent = info.machine_id || '-';
+    document.getElementById('licenseType').textContent = getLicenseTypeText(info.license_type);
+    document.getElementById('expireAt').textContent = formatDateTime(info.expire_at);
+    document.getElementById('daysRemaining').textContent = info.days_remaining !== null ? `${info.days_remaining} 天` : '-';
+  } else {
+    showLicenseStatus('trial', '试用期', '新用户可享受 3 天免费试用期');
+    document.getElementById('licenseDetails').style.display = 'none';
+  }
+}
+
+function showLicenseStatus(status, title, desc) {
+  const statusEl = document.getElementById('licenseStatus');
+  const icons = {
+    activated: '✅',
+    trial: '🎁',
+    expired: '⚠️',
+    error: '❌'
+  };
+  
+  statusEl.innerHTML = `
+    <div class="license-status ${status === 'activated' ? 'activated' : status === 'trial' ? 'trial' : 'trial'}">
+      <div class="license-status-icon">${icons[status] || '⏳'}</div>
+      <div class="license-status-title">${title}</div>
+      <div class="license-status-desc">${desc}</div>
+    </div>
+  `;
+}
+
+function getLicenseTypeText(type) {
+  const types = {
+    'trial': '试用卡',
+    'monthly': '月卡',
+    'quarterly': '季度卡',
+    'yearly': '年卡',
+    'lifetime': '终身卡'
+  };
+  return types[type] || type || '-';
+}
+
+async function activateLicense() {
+  const input = document.getElementById('licenseKeyInput');
+  const key = input.value.trim();
+  
+  if (!key) {
+    showError('请输入授权码');
+    return;
+  }
+  
+  // 构建请求数据
+  const requestData = {
+    license_key: key,
+    client_version: '1.0.0'
+  };
+  
+  // 在控制台显示提交的授权数据
+  console.log('=== 授权激活请求 ===');
+  console.log('请求URL:', `${API_BASE}/license/activate`);
+  console.log('请求数据:', JSON.stringify(requestData, null, 2));
+  console.log('授权码长度:', key.length);
+  console.log('授权码格式检查:');
+  console.log('  - 包含下划线:', key.includes('_'));
+  console.log('  - 分割后部分数:', key.split('_').length);
+  console.log('  - 各部分:', key.split('_'));
+  
+  try {
+    const response = await api('/license/activate', {
+      method: 'POST',
+      body: JSON.stringify(requestData)
+    });
+    
+    // 在控制台显示响应数据
+    console.log('=== 授权激活响应 ===');
+    console.log('完整响应:', JSON.stringify(response, null, 2));
+    console.log('success:', response.success);
+    console.log('error:', response.error);
+    
+    if (response.success) {
+      showSuccess('激活成功！');
+      input.value = '';
+      // 刷新授权信息
+      await loadLicenseInfo();
+    } else {
+      showError('激活失败: ' + (response.error || '未知错误'));
+    }
+  } catch (error) {
+    console.error('激活请求异常:', error);
+    showError('激活失败: ' + error.message);
+  }
 }
 
 // Start

@@ -95,3 +95,20 @@ class Log(Base):
     message = Column(Text, nullable=False)
     metadata = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class License(Base):
+    """授权信息数据模型"""
+    __tablename__ = "licenses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    machine_id = Column(String(32), nullable=False, unique=True)
+    license_key = Column(String(128), nullable=True)
+    token = Column(String(256), nullable=True)
+    license_type = Column(String(20), nullable=True)
+    expire_at = Column(DateTime, nullable=True)
+    is_activated = Column(Integer, default=0)
+    last_verify_at = Column(DateTime, nullable=True)
+    last_verify_status = Column(String(20), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
