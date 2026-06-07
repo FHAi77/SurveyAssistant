@@ -92,7 +92,7 @@ onMounted(async () => {
     } catch {
       pythonConnected.value = false
     }
-  }, 10000)
+  }, 30000)
 })
 </script>
 

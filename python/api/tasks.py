@@ -287,6 +287,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     4. 不够 count 时新建并启动
     """
     count = (body or {}).get("count", 1)
+    body_os_type = (body or {}).get("os_type") or ""
 
     # 查询任务
     async with db.execute(
@@ -384,7 +385,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                 proxy_user=proxy_user,
                 proxy_password=proxy_password,
                 proxyid=proxyid,
-                os_type=os_type or "",
+                os_type=body_os_type or os_type or "",
             )
             ws = instance.ws_endpoint or ""
             started = instance.started_at.isoformat() if instance.started_at else None
@@ -422,7 +423,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                 proxy_user=proxy_user,
                 proxy_password=proxy_password,
                 proxyid=proxyid,
-                os_type=os_type or "",
+                os_type=body_os_type or os_type or "",
             )
             ws = instance.ws_endpoint or ""
             started = instance.started_at.isoformat() if instance.started_at else None
@@ -444,7 +445,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                 name=profile_name,
                 country=country or "US",
                 proxyid=proxyid,
-                os_type=os_type,
+                os_type=body_os_type or os_type or "",
                 no_proxy=(not bool(proxyid)),
                 remark=f"任务 {task_id} 第 {i + 1} 个窗口",
             )
@@ -487,7 +488,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                         proxy_user=proxy_user,
                         proxy_password=proxy_password,
                         proxyid=proxyid,
-                        os_type=os_type or "",
+                        os_type=body_os_type or os_type or "",
                     )
                     ws = instance.ws_endpoint or ""
                     started = instance.started_at.isoformat() if instance.started_at else None
@@ -531,7 +532,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                 proxy_user=proxy_user,
                 proxy_password=proxy_password,
                 proxyid=proxyid,
-                os_type=os_type or "",
+                os_type=body_os_type or os_type or "",
             )
             ws = instance.ws_endpoint or ""
             started = instance.started_at.isoformat() if instance.started_at else None

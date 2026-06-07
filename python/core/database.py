@@ -8,14 +8,8 @@
 """
 import aiosqlite
 from pathlib import Path
-from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
 
 from core.config import settings
-
-# SQLAlchemy Base for ORM models
-Base = declarative_base()
 
 # 数据库路径
 db_path = Path(settings.database.path)
