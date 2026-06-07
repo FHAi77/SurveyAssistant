@@ -1,0 +1,259 @@
+# -*- coding: utf-8 -*-
+"""
+数据库迁移脚本 - 二期功能扩展
+
+在现有数据库基础上新增自动化相关表和字段。
+"""
+import aiosqlite
+import logging
+from pathlib import Path
+
+from core.config import settings
+
+logger = logging.getLogger(__name__)
+db_path = Path(settings.database.path)
+
+
+async def migrate():
+    """执行数据库迁移"""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+
+        # 获取现有表列表
+        async with db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ) as cursor:
+            existing_tables = {row[0] async for row in cursor}
+
+        # 获取现有列缓存
+        async def get_columns(table: str) -> set:
+            async with db.execute(f"PRAGMA table_info({table})") as cursor:
+                return {row[1] async for row in cursor}
+
+        # ── 1. 迁移 tasks 表 ──────────────────────────────────────────────
+        if "tasks" in existing_tables:
+            cols = await get_columns("tasks")
+            migrations = {
+                "task_prompt": "ALTER TABLE tasks ADD COLUMN task_prompt TEXT",
+                "enable_automation": "ALTER TABLE tasks ADD COLUMN enable_automation INTEGER DEFAULT 1",
+                "enable_vision_cache": "ALTER TABLE tasks ADD COLUMN enable_vision_cache INTEGER DEFAULT 1",
+                "auto_stop_keywords": "ALTER TABLE tasks ADD COLUMN auto_stop_keywords TEXT",
+                "os_type": "ALTER TABLE tasks ADD COLUMN os_type TEXT NOT NULL DEFAULT ''",
+            }
+            for col, sql in migrations.items():
+                if col not in cols:
+                    await db.execute(sql)
+                    logger.info(f"[DB Migration] tasks 表新增字段: {col}")
+
+        # ── 2. 迁移 browsers 表 ──────────────────────────────────────────
+        if "browsers" in existing_tables:
+            cols = await get_columns("browsers")
+            migrations = {
+                "slot_id": "ALTER TABLE browsers ADD COLUMN slot_id TEXT",
+                "ws_endpoint": "ALTER TABLE browsers ADD COLUMN ws_endpoint TEXT",
+                "session_id": "ALTER TABLE browsers ADD COLUMN session_id TEXT",
+                "automation_status": "ALTER TABLE browsers ADD COLUMN automation_status TEXT DEFAULT 'idle'",
+                "current_state": "ALTER TABLE browsers ADD COLUMN current_state TEXT DEFAULT ''",
+                "human_intervention_count": "ALTER TABLE browsers ADD COLUMN human_intervention_count INTEGER DEFAULT 0",
+            }
+            for col, sql in migrations.items():
+                if col not in cols:
+                    await db.execute(sql)
+                    logger.info(f"[DB Migration] browsers 表新增字段: {col}")
+
+        # ── 3. 表：task_prompts ──────────────────────────────────────────
+        if "task_prompts" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS task_prompts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    prompt_key TEXT NOT NULL,
+                    prompt_content TEXT NOT NULL,
+                    is_active INTEGER DEFAULT 1,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (task_id) REFERENCES tasks(id)
+                )
+            """)
+            logger.info("[DB Migration] 创建表: task_prompts")
+
+        # ── 4. 表：personas ──────────────────────────────────────────────
+        if "personas" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS personas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    persona_json TEXT NOT NULL,
+                    generated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (task_id) REFERENCES tasks(id)
+                )
+            """)
+            logger.info("[DB Migration] 创建表: personas")
+
+        # ── 5. 表：confirmed_answers ──────────────────────────────────────
+        if "confirmed_answers" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS confirmed_answers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    page_key TEXT NOT NULL,
+                    question_key TEXT NOT NULL,
+                    question_text TEXT,
+                    answer_text TEXT NOT NULL,
+                    evidence_quote TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (task_id) REFERENCES tasks(id)
+                )
+            """)
+            logger.info("[DB Migration] 创建表: confirmed_answers")
+
+        # ── 6. 表/迁移：automation_sessions ────────────────────────────────
+        if "automation_sessions" in existing_tables:
+            cols = await get_columns("automation_sessions")
+            if "error_message" not in cols:
+                await db.execute("ALTER TABLE automation_sessions ADD COLUMN error_message TEXT")
+                logger.info("[DB Migration] automation_sessions 表新增字段: error_message")
+        elif "automation_sessions" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS automation_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL UNIQUE,
+                    run_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'running',
+                    started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    ended_at DATETIME,
+                    error_message TEXT,
+                    FOREIGN KEY (task_id) REFERENCES tasks(id)
+                )
+            """)
+            logger.info("[DB Migration] 创建表: automation_sessions")
+
+        # ── 7. 表：automation_steps ──────────────────────────────────────
+        if "automation_steps" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS automation_steps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    step_index INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    image_path TEXT,
+                    llm_json TEXT,
+                    actions_json TEXT,
+                    result_json TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (session_id) REFERENCES automation_sessions(session_id)
+                )
+            """)
+            logger.info("[DB Migration] 创建表: automation_steps")
+
+        # ── 8. 表：human_interventions ───────────────────────────────────
+        if "human_interventions" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS human_interventions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    session_id TEXT,
+                    reason TEXT NOT NULL,
+                    screenshot_b64 TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    resolved_at DATETIME,
+                    resolution TEXT,
+                    FOREIGN KEY (task_id) REFERENCES tasks(id)
+                )
+            """)
+            logger.info("[DB Migration] 创建表: human_interventions")
+
+        await db.commit()
+        logger.info("[DB Migration] 数据库迁移完成")
+
+
+async def get_persona(task_id: int, slot_id: str) -> dict | None:
+    """获取指定任务+窗口的最新画像"""
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT persona_json FROM personas WHERE task_id=? AND slot_id=? ORDER BY generated_at DESC LIMIT 1",
+            (task_id, slot_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row:
+                import json
+                return json.loads(row["persona_json"])
+    return None
+
+
+async def save_persona(task_id: int, slot_id: str, persona: dict) -> None:
+    """保存用户画像"""
+    async with aiosqlite.connect(db_path) as db:
+        import json
+        await db.execute(
+            "INSERT INTO personas (task_id, slot_id, persona_json) VALUES (?, ?, ?)",
+            (task_id, slot_id, json.dumps(persona, ensure_ascii=False)),
+        )
+        await db.commit()
+
+
+async def get_history_answers(task_id: int, slot_id: str) -> list:
+    """获取历史答案（用于答案生成上下文）"""
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT question_key, question_text, answer_text FROM confirmed_answers WHERE task_id=? AND slot_id=? ORDER BY created_at",
+            (task_id, slot_id),
+        ) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(row) for row in rows]
+
+
+async def save_confirmed_answer(
+    task_id: int,
+    slot_id: str,
+    page_key: str,
+    question_key: str,
+    question_text: str,
+    answer_text: str,
+    evidence_quote: str = "",
+) -> None:
+    """保存已确认答案"""
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(
+            """INSERT INTO confirmed_answers
+               (task_id, slot_id, page_key, question_key, question_text, answer_text, evidence_quote)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, slot_id, page_key, question_key, question_text, answer_text, evidence_quote),
+        )
+        await db.commit()
+
+
+async def create_automation_session(task_id: int, slot_id: str, session_id: str, run_id: str = "") -> None:
+    """创建自动化会话记录"""
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(
+            "INSERT INTO automation_sessions (task_id, slot_id, session_id, run_id) VALUES (?, ?, ?, ?)",
+            (task_id, slot_id, session_id, run_id),
+        )
+        await db.commit()
+
+
+async def update_session_status(session_id: str, status: str) -> None:
+    """更新会话状态"""
+    async with aiosqlite.connect(db_path) as db:
+        if status in ("completed", "failed", "paused"):
+            await db.execute(
+                "UPDATE automation_sessions SET status=?, ended_at=CURRENT_TIMESTAMP WHERE session_id=?",
+                (status, session_id),
+            )
+        else:
+            await db.execute(
+                "UPDATE automation_sessions SET status=? WHERE session_id=?",
+                (status, session_id),
+            )
+        await db.commit()

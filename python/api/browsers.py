@@ -13,6 +13,7 @@ import asyncio
 
 from core.database import get_db
 from core.adspower.manager import adspower_manager
+from core.engine.window_manager import get_window_manager
 
 router = APIRouter(prefix="/browsers", tags=["browsers"])
 
@@ -21,7 +22,7 @@ class BrowserDelete(BaseModel):
     browser_id: int
 
 
-@router.get("", response_model=dict)
+@router.get("")
 async def get_browsers():
     """获取浏览器列表（由 tasks/{id} 提供，这里仅占位）"""
     return {
@@ -30,7 +31,7 @@ async def get_browsers():
     }
 
 
-@router.get("/{browser_id}", response_model=dict)
+@router.get("/{browser_id}")
 async def get_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """获取单个浏览器详情"""
     async with db.execute(
@@ -54,12 +55,13 @@ async def get_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_db
     }
 
 
-@router.post("/{browser_id}/close", response_model=dict)
+@router.post("/{browser_id}/close")
 async def close_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """
     关闭单个浏览器：
-    1. 调用 AdsPower API 关闭浏览器进程
-    2. 更新 DB 记录状态为 closed
+    1. 先停止自动化引擎（如有）
+    2. 调用 AdsPower API 关闭浏览器进程
+    3. 更新 DB 记录状态为 closed，automation_status 为 idle
     """
     async with db.execute(
         "SELECT id, profile_uuid, status FROM browsers WHERE id = ?",
@@ -71,6 +73,10 @@ async def close_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_
 
     profile_uuid = row[1]
     current_status = row[2]
+
+    # 1. 停止自动化引擎（如有）
+    wm = get_window_manager()
+    await wm.stop_browser(browser_id)
 
     if current_status != "running":
         return {
@@ -85,7 +91,8 @@ async def close_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_
             raise HTTPException(status_code=502, detail=f"AdsPower 关闭失败: {e}")
 
     await db.execute(
-        "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
+        "automation_status = 'idle', current_state = '' WHERE id = ?",
         (browser_id,)
     )
     await db.commit()
@@ -96,7 +103,7 @@ async def close_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_
     }
 
 
-@router.post("/{browser_id}/screenshot", response_model=dict)
+@router.post("/{browser_id}/screenshot")
 async def take_screenshot(browser_id: int):
     """浏览器截图（占位，后续接入 CDP）"""
     return {
@@ -108,14 +115,20 @@ async def take_screenshot(browser_id: int):
     }
 
 
-@router.delete("/{browser_id}", response_model=dict)
+@router.delete("/{browser_id}")
 async def delete_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """
-    删除浏览器记录（物理删除）
+    删除浏览器记录（物理删除）：
+    1. 先停止自动化引擎
+    2. 再删除记录
     """
     async with db.execute("SELECT id FROM browsers WHERE id = ?", (browser_id,)) as cursor:
         if not await cursor.fetchone():
             raise HTTPException(status_code=404, detail="浏览器记录不存在")
+
+    # 停止引擎
+    wm = get_window_manager()
+    await wm.stop_browser(browser_id)
 
     await db.execute("DELETE FROM browsers WHERE id = ?", (browser_id,))
     await db.commit()
@@ -126,12 +139,13 @@ async def delete_browser(browser_id: int, db: aiosqlite.Connection = Depends(get
     }
 
 
-@router.delete("/by-task/{task_id}", response_model=dict)
+@router.delete("/by-task/{task_id}")
 async def delete_browsers_by_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """
     删除指定任务的所有浏览器记录：
-    1. 先关闭仍在运行的 AdsPower 窗口
-    2. 再删除本地 DB 记录
+    1. 先停止自动化引擎
+    2. 再关闭 AdsPower 窗口
+    3. 最后删除本地 DB 记录
     """
     async with db.execute("SELECT id FROM tasks WHERE id = ?", (task_id,)) as cursor:
         if not await cursor.fetchone():
@@ -143,22 +157,23 @@ async def delete_browsers_by_task(task_id: int, db: aiosqlite.Connection = Depen
     ) as cursor:
         browsers = await cursor.fetchall()
 
+    wm = get_window_manager()
     closed_count = 0
     for idx, row in enumerate(browsers):
         browser_id, profile_uuid = row[0], row[1]
+        # 1. 停止引擎
+        await wm.stop_browser(browser_id)
         if profile_uuid:
             try:
                 await adspower_manager.client.profile_stop(profile_uuid)
             except Exception:
                 pass
-        if browser_id:
-            try:
-                await db.execute(
-                    "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (browser_id,)
-                )
-            except Exception:
-                pass
+        # 2. 更新 DB 状态
+        await db.execute(
+            "UPDATE browsers SET status = 'closed', automation_status = 'idle', "
+            "current_state = '', closed_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (browser_id,)
+        )
         closed_count += 1
         if idx < len(browsers) - 1:
             await asyncio.sleep(0.8)

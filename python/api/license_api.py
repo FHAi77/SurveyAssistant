@@ -6,11 +6,16 @@
 
 提供授权激活、验证和查询接口
 """
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
-from pydantic import BaseModel, Field
+
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from core.license import license_client
+
+_executor = ThreadPoolExecutor(max_workers=4)
 
 router = APIRouter(prefix="/license", tags=["授权管理"])
 
@@ -79,9 +84,12 @@ async def activate_license(request: ActivateRequest):
     - **days_remaining**: 剩余天数
     - **error**: 错误码 (激活失败时返回)
     """
-    result = license_client.activate(
-        license_key=request.license_key,
-        client_version=request.client_version
+    loop = asyncio.get_running_loop()
+    result = await loop.run_in_executor(
+        _executor, lambda: license_client.activate(
+            license_key=request.license_key,
+            client_version=request.client_version
+        )
     )
 
     if result.get("success"):
@@ -113,7 +121,8 @@ async def verify_license():
     - **offline**: 是否离线模式验证
     - **error**: 错误码
     """
-    result = license_client.verify()
+    loop = asyncio.get_running_loop()
+    result = await loop.run_in_executor(_executor, license_client.verify)
 
     if result.get("valid"):
         return VerifyResponse(
@@ -144,7 +153,8 @@ async def get_license_status():
     - **offline**: 是否离线模式
     - **reason**: 无效原因 (无效时返回)
     """
-    result = license_client.get_status()
+    loop = asyncio.get_running_loop()
+    result = await loop.run_in_executor(_executor, license_client.get_status)
 
     if result.get("valid"):
         return StatusResponse(
@@ -213,4 +223,21 @@ async def clear_license():
     return {
         "success": True,
         "message": "授权信息已清除"
+    }
+
+
+@router.post("/deactivate")
+async def deactivate_license():
+    """
+    解绑当前设备授权
+
+    清除本地存储的授权信息，解绑此设备
+
+    返回:
+    - **success**: 是否成功
+    """
+    license_client.clear_license()
+    return {
+        "success": True,
+        "message": "已解除设备授权绑定"
     }

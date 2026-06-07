@@ -8,6 +8,7 @@
 """
 import json
 import aiosqlite
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict
 from fastapi import APIRouter
@@ -64,13 +65,13 @@ async def get_settings_db():
                 )
             """)
             await db.commit()
-        except Exception:
-            pass  # 表已存在
+        except (aiosqlite.OperationalError, RuntimeError):
+            pass  # 表已存在或被并发创建
 
         cursor = await db.execute("SELECT key, value FROM app_settings")
         rows = await cursor.fetchall()
 
-        result = dict(DEFAULT_CONFIG)
+        result = deepcopy(DEFAULT_CONFIG)
         for row in rows:
             try:
                 value = json.loads(row["value"])

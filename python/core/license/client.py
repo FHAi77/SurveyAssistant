@@ -32,6 +32,7 @@ class LicenseClient:
         self._license_type: Optional[str] = None
         self._machine_id: str = self._get_machine_id()
         self._local_db_path: Path = Path("data/license.json")
+        self._local_license: Dict[str, Any] = {}
         self._load_local_license()
 
     @property
@@ -156,10 +157,12 @@ class LicenseClient:
                         except ValueError:
                             self._expire_at = None
                     self._license_type = data.get('license_type')
+                    self._local_license = data
         except Exception:
             self._token = None
             self._expire_at = None
             self._license_type = None
+            self._local_license = {}
 
     def _save_local_license(self):
         """保存授权信息到本地"""
@@ -319,6 +322,21 @@ class LicenseClient:
 
     def get_license_info(self) -> Dict[str, Any]:
         """获取本地授权信息摘要"""
+        total_days = None
+        activated_at = None
+        if self._expire_at and self._license_type:
+            # 根据授权类型计算总天数
+            type_days = {
+                "trial": 7,
+                "monthly": 30,
+                "quarterly": 90,
+                "yearly": 365,
+                "lifetime": 9999,
+            }
+            total_days = type_days.get(self._license_type)
+            # 用保存时间近似激活时间
+            activated_at = self._local_license.get("saved_at")
+
         return {
             "is_activated": self.is_activated,
             "machine_id": self._machine_id,
@@ -326,7 +344,9 @@ class LicenseClient:
             "license_type": self._license_type,
             "expire_at": self._expire_at.isoformat() if self._expire_at else None,
             "days_remaining": (self._expire_at - datetime.now()).days if self._expire_at else None,
-            "is_expired": datetime.now() > self._expire_at if self._expire_at else True
+            "is_expired": datetime.now() > self._expire_at if self._expire_at else True,
+            "total_days": total_days,
+            "activated_at": activated_at,
         }
 
     def clear_license(self):

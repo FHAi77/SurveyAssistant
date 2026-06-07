@@ -142,17 +142,38 @@
         </el-form-item>
       </el-form>
     </el-card>
+
+    <!-- 系统操作 -->
+    <el-card style="margin-top: 16px;">
+      <template #header>
+        <span>系统操作</span>
+      </template>
+      <div style="display: flex; align-items: center; gap: 16px;">
+        <el-button
+          type="danger"
+          @click="restartBackend"
+          :loading="restarting"
+          :disabled="restarting"
+        >
+          重启后端服务
+        </el-button>
+        <span style="font-size: 13px; color: #909399;">
+          重启期间自动化任务将中断，重启后自动重连。
+        </span>
+      </div>
+    </el-card>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../utils/api.js'
 
 const settings = ref({ adspower: {}, vlm: {}, llm: {}, app: {} })
 const editing = reactive({ adspower: false, vlm: false, llm: false, app: false })
 const saving = reactive({ adspower: false, vlm: false, llm: false, app: false })
+const restarting = ref(false)
 const testing = reactive({ adspower: false })
 const adspowerStatus = ref({ text: '', type: '' })
 
@@ -294,6 +315,42 @@ const saveAppSettings = async () => {
 onMounted(() => {
   loadSettings()
 })
+
+const restartBackend = async () => {
+  try {
+    await ElMessageBox.confirm(
+      '确定要重启后端服务吗？重启期间自动化任务将中断。',
+      '重启确认',
+      { confirmButtonText: '确认重启', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
+  restarting.value = true
+  try {
+    const res = await api('/restart', { method: 'POST' })
+    if (res.success) {
+      ElMessage.info('后端正在重启，请稍候...')
+      setTimeout(async () => {
+        for (let i = 0; i < 20; i++) {
+          await new Promise(r => setTimeout(r, 2000))
+          try {
+            await api('/health')
+            ElMessage.success('后端已重启并重新连接')
+            break
+          } catch {
+            // 继续等待
+          }
+        }
+        restarting.value = false
+      }, 3000)
+    }
+  } catch (error) {
+    ElMessage.error('重启请求失败: ' + (error.message || '未知错误'))
+    restarting.value = false
+  }
+}
 </script>
 
 <style scoped>

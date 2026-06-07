@@ -56,8 +56,11 @@ def _build_fingerprint_config(
     - os_type 有值：显式设置 random_ua，确保 UA 与 os_type 完全一致
     """
     ua_version = _os_type_to_ua_version(os_type)
+    logger.info(f"[_build_fingerprint_config] os_type={os_type!r} -> ua_version={ua_version!r}, extra={extra}")
     if not ua_version:
-        return extra  # 空 os_type，按原样透传（不覆盖 UA）
+        result = extra  # 空 os_type，按原样透传（不覆盖 UA）
+        logger.info(f"[_build_fingerprint_config] ua_version 为空，直接返回 extra: {result}")
+        return result
 
     fc: Dict[str, Any] = {"random_ua": {
         "ua_browser": ["chrome"],
@@ -65,6 +68,7 @@ def _build_fingerprint_config(
     }}
     if extra:
         fc = {**extra, **fc}  # extra 的其他指纹字段优先，random_ua 由 os_type 覆盖
+    logger.info(f"[_build_fingerprint_config] 最终返回: {fc}")
     return fc
 
 
@@ -283,9 +287,22 @@ class AdsPowerManager:
                 except Exception as stop_err:
                     logger.warning(f"关闭 Profile 时出错（继续启动）: {stop_err}")
 
-                # 2. 同步任务配置到 profile
-                await self.sync_profile_config(
+                # 2. 检查 UA 是否匹配，必要时删除重建
+                new_profile_id = await self._rebuild_profile_for_os(
                     profile_id=profile_id,
+                    country=country,
+                    proxy_type=proxy_type,
+                    proxy_host=proxy_host,
+                    proxy_port=proxy_port,
+                    proxy_user=proxy_user,
+                    proxy_password=proxy_password,
+                    proxyid=proxyid,
+                    os_type=os_type,
+                )
+
+                # 3. 同步任务配置到 profile（使用新 profile_id 若已重建）
+                await self.sync_profile_config(
+                    profile_id=new_profile_id,
                     country=country,
                     proxy_type=proxy_type,
                     proxy_host=proxy_host,
@@ -297,10 +314,10 @@ class AdsPowerManager:
                     os_type=os_type,
                 )
 
-                # 3. 启动浏览器
+                # 4. 启动浏览器
                 args = list(launch_args) if launch_args else []
                 result = await self.client.profile_start(
-                    profile_id=profile_id,
+                    profile_id=new_profile_id,
                     headless=headless,
                     launch_args=args if args else None,
                     delete_cache=delete_cache,
@@ -316,9 +333,10 @@ class AdsPowerManager:
                         instance.debug_port = str(data.get("debug_port", ""))
                         instance.ws_endpoint = data.get("ws", {}).get("puppeteer", "")
                         instance.status = "running"
+                        instance.profile_id = new_profile_id
                         instance.started_at = datetime.utcnow()
                         logger.info(
-                            f"Profile 已启动: profile_id={profile_id}, ws={instance.ws_endpoint}"
+                            f"Profile 已启动: profile_id={new_profile_id}, ws={instance.ws_endpoint}"
                         )
 
                         if task_url and instance.ws_endpoint:
@@ -343,6 +361,102 @@ class AdsPowerManager:
                 self.active_browsers[browser_id] = instance
 
             return instance
+
+    async def _rebuild_profile_for_os(
+        self,
+        profile_id: str,
+        country: str,
+        proxy_type: str,
+        proxy_host: str,
+        proxy_port: str,
+        proxy_user: str,
+        proxy_password: str,
+        proxyid: str,
+        os_type: str,
+    ) -> str:
+        """
+        检查 profile 的 UA 是否与目标 OS 类型匹配。
+
+        若不匹配（说明 profile_update 无法修改已有 profile 的 UA），
+        则删除旧 profile 并重建一个，再返回新 profile_id。
+
+        参数:
+            profile_id: 原 profile_id
+            os_type: 目标 OS 类型
+
+        返回:
+            可用的 profile_id（可能是新的）
+        """
+        if not os_type:
+            return profile_id
+
+        try:
+            ua_result = await self.client.profile_ua(profile_ids=[profile_id])
+            logger.info(f"[UA检查] profile_id={profile_id}, profile_ua响应: {ua_result}")
+        except Exception as ua_err:
+            logger.warning(f"[UA检查] 查询UA失败，跳过重建: {ua_err}")
+            return profile_id
+
+        # 解析当前 UA（响应结构: data.list，不是 data.ua_list）
+        current_ua = None
+        try:
+            ua_list = ua_result.get("data", {}).get("list", [])
+            if ua_list:
+                current_ua = ua_list[0].get("ua", "")
+        except Exception:
+            pass
+
+        # 用 OS 标识符判断当前 UA 的操作系统
+        # Windows UA: "Windows NT 10.0" / Android UA: "Android 13" / iOS UA: "iPhone; CPU iPhone OS"
+        # Mac UA: "Mac OS X" / Linux UA: "X11; Linux"
+        _UA_OS_KEYWORD_MAP = {
+            "Windows": ["Windows NT", "Windows"],
+            "Android": ["Android"],
+            "iOS": ["iPhone", "iPad"],
+            "Mac OS X": ["Mac OS X"],
+            "Linux": ["X11", "Linux"],
+        }
+        ua_keywords = _UA_OS_KEYWORD_MAP.get(os_type, [])
+        os_mismatch = current_ua and ua_keywords and not any(kw in current_ua for kw in ua_keywords)
+
+        if os_mismatch:
+            logger.warning(
+                f"[UA检查] UA不匹配: profile_id={profile_id}, "
+                f"当前UA={current_ua}, 期望OS={os_type}，将删除重建"
+            )
+            try:
+                del_result = await self.client.profile_delete(profile_ids=[profile_id])
+                logger.info(f"[UA检查] 删除旧profile响应: {del_result}")
+            except Exception as del_err:
+                logger.error(f"[UA检查] 删除profile失败，跳过重建: {del_err}")
+                return profile_id
+
+            # 重建（沿用相同参数，空 proxyid 时使用 no_proxy）
+            new_profile_name = f"rebuild_{profile_id}"
+            create_result = await self.create_profile(
+                name=new_profile_name,
+                country=country,
+                proxy_type=proxy_type,
+                proxy_host=proxy_host,
+                proxy_port=proxy_port,
+                proxy_user=proxy_user,
+                proxy_password=proxy_password,
+                proxyid=proxyid,
+                remark=f"重建自 {profile_id}",
+                os_type=os_type,
+                no_proxy=(not bool(proxyid)),
+            )
+            new_id = None
+            if create_result.get("code") == 0:
+                new_id = create_result.get("data", {}).get("profile_id")
+            if new_id:
+                logger.info(f"[UA检查] 重建profile成功: 旧={profile_id}, 新={new_id}")
+                return new_id
+            else:
+                logger.error(f"[UA检查] 重建profile失败，返回原profile_id: {create_result}")
+                return profile_id
+
+        return profile_id
 
     async def stop_browser(self, browser_id: int) -> bool:
         """
@@ -576,6 +690,8 @@ class AdsPowerManager:
         fc = _build_fingerprint_config(os_type, fingerprint_config)
 
         no_proxy = not bool(proxyid or proxy_type)
+
+        logger.info(f"[sync_profile_config] profile_id={profile_id}, os_type={os_type!r}, fc={fc}")
 
         result = await self.client.profile_update(
             profile_id=profile_id,

@@ -6,3 +6,4 @@ API 路由包
 """
 
 from api import tasks, browsers, logs, settings, proxies, license_api
+from api import automation, vision, human, personas

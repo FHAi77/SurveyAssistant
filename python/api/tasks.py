@@ -15,6 +15,8 @@ from fastapi import APIRouter, HTTPException, Query, Depends
 from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse
 from core.database import get_db
 from core.adspower.manager import adspower_manager
+from core.engine.window_manager import get_window_manager
+from core.license import license_client
 import aiosqlite
 
 logger = logging.getLogger(__name__)
@@ -22,7 +24,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
-@router.get("", response_model=dict)
+@router.get("")
 async def get_tasks(
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -44,6 +46,7 @@ async def get_tasks(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
                t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
+               t.task_prompt, t.auto_stop_keywords, t.enable_automation,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -60,7 +63,7 @@ async def get_tasks(
             ) as browser_cursor:
                 browser_row = await browser_cursor.fetchone()
                 running_windows = browser_row[0] if browser_row else 0
-            
+
             # 查询该任务的总浏览器数量
             async with db.execute(
                 "SELECT COUNT(*) FROM browsers WHERE task_id = ?",
@@ -68,7 +71,7 @@ async def get_tasks(
             ) as browser_cursor:
                 browser_row = await browser_cursor.fetchone()
                 total_windows = browser_row[0] if browser_row else 0
-            
+
             items.append({
                 "id": row[0],
                 "name": row[1],
@@ -82,7 +85,10 @@ async def get_tasks(
                 "error_message": row[9],
                 "created_at": row[10],
                 "updated_at": row[11],
-                "proxy_name": row[12],
+                "task_prompt": row[12] or "",
+                "auto_stop_keywords": row[13] or "",
+                "enable_automation": row[14],
+                "proxy_name": row[15],
                 "total_windows": total_windows,
                 "running_windows": running_windows
             })
@@ -99,15 +105,27 @@ async def get_tasks(
     }
 
 
-@router.post("", response_model=dict)
+@router.post("")
 async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_db)):
     """创建任务"""
+    license_info = license_client.get_license_info()
+    if not license_info["is_activated"] or license_info["is_expired"]:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_type": "LICENSE_REQUIRED",
+                "message": "需要有效授权才能创建任务，请先购买授权"
+            }
+        )
+
     cursor = await db.execute(
         """
-        INSERT INTO tasks (name, url, count, country, proxy_id, os_type, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (name, url, count, country, proxy_id, os_type, status,
+                           task_prompt, enable_automation, enable_vision_cache, auto_stop_keywords)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (task.name, task.url, task.count, task.country, task.proxy_id, task.os_type, 'pending')
+        (task.name, task.url, task.count, task.country, task.proxy_id, task.os_type, 'pending',
+         task.task_prompt, task.enable_automation, task.enable_vision_cache, task.auto_stop_keywords)
     )
     task_id = cursor.lastrowid
     await db.commit()
@@ -150,13 +168,14 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
     return {"success": False, "message": "创建任务失败"}
 
 
-@router.get("/{task_id}", response_model=dict)
+@router.get("/{task_id}")
 async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """获取任务详情"""
     async with db.execute(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
                t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
+               t.task_prompt, t.auto_stop_keywords, t.enable_automation,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -167,12 +186,13 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
         row = await cursor.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="任务不存在")
-        
+
         # 查询浏览器列表
         browsers = []
         async with db.execute(
             """
-            SELECT id, profile_uuid, status, started_at, closed_at, ws_endpoint
+            SELECT id, profile_uuid, status, started_at, closed_at, ws_endpoint,
+                   automation_status, current_state, human_intervention_count
             FROM browsers WHERE task_id = ?
             """,
             (task_id,)
@@ -184,12 +204,15 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                     "status": browser_row[2],
                     "started_at": browser_row[3],
                     "closed_at": browser_row[4],
-                    "ws_endpoint": browser_row[5]
+                    "ws_endpoint": browser_row[5],
+                    "automation_status": browser_row[6] or "idle",
+                    "current_state": browser_row[7] or "",
+                    "human_intervention_count": browser_row[8] or 0,
                 })
-        
+
         # 计算运行中和总数
         running_windows = sum(1 for b in browsers if b["status"] == "running")
-        
+
         return {
             "success": True,
             "data": {
@@ -205,7 +228,10 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                 "error_message": row[9],
                 "created_at": row[10],
                 "updated_at": row[11],
-                "proxy_name": row[12],
+                "task_prompt": row[12] or "",
+                "auto_stop_keywords": row[13] or "",
+                "enable_automation": row[14],
+                "proxy_name": row[15],
                 "total_windows": len(browsers),
                 "running_windows": running_windows,
                 "browsers": browsers
@@ -213,7 +239,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
         }
 
 
-@router.put("/{task_id}", response_model=dict)
+@router.put("/{task_id}")
 async def update_task(task_id: int, task: TaskUpdate, db: aiosqlite.Connection = Depends(get_db)):
     """更新任务"""
     # 检查任务是否存在
@@ -240,6 +266,19 @@ async def update_task(task_id: int, task: TaskUpdate, db: aiosqlite.Connection =
         updates.append("proxy_id = ?")
         params.append(None if task.proxy_id == 0 else task.proxy_id)
 
+    if task.os_type is not None:
+        updates.append("os_type = ?")
+        params.append(task.os_type)
+    if task.task_prompt is not None:
+        updates.append("task_prompt = ?")
+        params.append(task.task_prompt)
+    if task.auto_stop_keywords is not None:
+        updates.append("auto_stop_keywords = ?")
+        params.append(task.auto_stop_keywords)
+    if task.enable_automation is not None:
+        updates.append("enable_automation = ?")
+        params.append(task.enable_automation)
+
     if updates:
         updates.append("updated_at = CURRENT_TIMESTAMP")
         params.append(task_id)
@@ -254,7 +293,7 @@ async def update_task(task_id: int, task: TaskUpdate, db: aiosqlite.Connection =
     return await get_task(task_id, db)
 
 
-@router.delete("/{task_id}", response_model=dict)
+@router.delete("/{task_id}")
 async def delete_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """删除任务"""
     # 检查任务是否存在
@@ -275,7 +314,7 @@ async def delete_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     }
 
 
-@router.post("/{task_id}/start", response_model=dict)
+@router.post("/{task_id}/start")
 async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection = Depends(get_db)):
     """
     启动任务：优先复用已有的空闲窗口，不够时再新建。
@@ -286,6 +325,16 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     3. 空闲记录中 profile_uuid 在活跃列表里的 -> 直接启动并更新 DB
     4. 不够 count 时新建并启动
     """
+    license_info = license_client.get_license_info()
+    if not license_info["is_activated"] or license_info["is_expired"]:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_type": "LICENSE_REQUIRED",
+                "message": "需要有效授权才能启动任务，请先购买授权"
+            }
+        )
+
     count = (body or {}).get("count", 1)
     body_os_type = (body or {}).get("os_type") or ""
 
@@ -341,16 +390,25 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
         f"AdsPower profiles ({len(all_profile_ids)}): {all_profile_ids}"
     )
 
-    # 复用：idle 记录且对应的 profile 在 AdsPower 列表中
+    # 复用：仅复用 DB 中该任务的 idle 记录，最多复用 count 个
     reuse_list = [
         r for r in idle_records
         if r["profile_uuid"] in all_profile_ids
-    ]
-    # 不够时，从 AdsPower 中选可复用目标（排除 DB 已有记录的）
-    db_profile_ids = {r["profile_uuid"] for r in idle_records} | {r["profile_uuid"] for r in reuse_list}
+    ][:count]
+
+    # 从 AdsPower 中选未在本任务使用过的 profile 复用（UA 不匹配时由 _rebuild_profile_for_os 自动重建）
+    # 必须排除该任务所有已有的 profile（包括 running），否则第二次点击仍会选中正在运行的 profile
+    db_task_profile_ids = set()
+    async with db.execute(
+        "SELECT profile_uuid FROM browsers WHERE task_id = ? AND profile_uuid IS NOT NULL AND profile_uuid != ''",
+        (task_id,)
+    ) as cursor:
+        async for row in cursor:
+            db_task_profile_ids.add(row[0])
+
     reuse_from_existing = [
         p for p in all_profiles
-        if p.get("profile_id") and p["profile_id"] not in db_profile_ids
+        if p.get("profile_id") and p["profile_id"] not in db_task_profile_ids
     ]
 
     remaining = max(count - len(reuse_list), 0)
@@ -390,11 +448,11 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
             ws = instance.ws_endpoint or ""
             started = instance.started_at.isoformat() if instance.started_at else None
             await db.execute(
-                "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
-                (instance.status, ws, started, browser_id)
+                "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
+                (instance.status, ws, started, instance.profile_id, browser_id)
             )
             await db.commit()
-            reused.append({"browser_id": browser_id, "profile_id": profile_id, "status": instance.status})
+            reused.append({"browser_id": browser_id, "profile_id": instance.profile_id, "status": instance.status})
         except Exception as e:
             failed_reuse.append({"browser_id": browser_id, "profile_id": profile_id, "reason": str(e)})
 
@@ -428,11 +486,11 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
             ws = instance.ws_endpoint or ""
             started = instance.started_at.isoformat() if instance.started_at else None
             await db.execute(
-                "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
-                (instance.status, ws, started, db_browser_id)
+                "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
+                (instance.status, ws, started, instance.profile_id, db_browser_id)
             )
             await db.commit()
-            reused.append({"browser_id": db_browser_id, "profile_id": profile_id, "status": instance.status})
+            reused.append({"browser_id": db_browser_id, "profile_id": instance.profile_id, "status": instance.status})
         except Exception as e:
             failed_reuse.append({"profile_id": profile_id, "reason": str(e)})
 
@@ -561,7 +619,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     }
 
 
-@router.post("/{task_id}/stop", response_model=dict)
+@router.post("/{task_id}/stop")
 async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     """停止任务"""
     async with db.execute("SELECT id FROM tasks WHERE id = ?", (task_id,)) as cursor:
@@ -575,15 +633,19 @@ async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
         running = await cursor.fetchall()
 
     failed_stops = []
+    wm = get_window_manager()
     for idx, row in enumerate(running):
         browser_id, profile_uuid = row[0], row[1]
+        # 1. 先停止引擎
+        await wm.stop_browser(browser_id)
         if profile_uuid:
             try:
                 result = await adspower_manager.client.profile_stop(profile_uuid)
                 code = result.get("code", -1)
                 if code == 0 or code == 2011005:
                     await db.execute(
-                        "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
+                        "automation_status = 'idle', current_state = '' WHERE id = ?",
                         (browser_id,)
                     )
                 else:
@@ -602,7 +664,8 @@ async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                 logger.warning(f"[stop_task {task_id}] 关闭窗口异常: {e}")
         else:
             await db.execute(
-                "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP WHERE id = ?",
+                "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
+                "automation_status = 'idle', current_state = '' WHERE id = ?",
                 (browser_id,)
             )
         if idx < len(running) - 1:

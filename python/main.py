@@ -9,8 +9,11 @@ FastAPI 主程序入口
 """
 import asyncio
 import logging
-import sys
 import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -33,9 +36,11 @@ if sys.platform == 'win32':
 
 from core.config import settings
 from core.database import create_tables
+from core.engine.database_migration import migrate as sa_migrate
 from core.adspower.manager import adspower_manager
 from core.license import license_client
-from api import tasks, browsers, settings as settings_api, license_api, proxies, logs
+from api import tasks, browsers, settings as settings_api, license_api, proxies, logs, personas
+from api import automation, vision, human
 from core.log_handler import setup_logging
 
 # 配置日志系统（文件存储，每天一个文件）
@@ -76,6 +81,7 @@ async def lifespan(app: FastAPI):
 
     # 初始化数据库
     await create_tables()
+    await sa_migrate()
     logger.info("数据库初始化完成")
 
     # 检查授权状态
@@ -108,6 +114,8 @@ async def lifespan(app: FastAPI):
 
     # 关闭时清理资源
     logger.info("正在关闭 Survey Assistant...")
+    from core.adspower.client import shutdown_default_client
+    await shutdown_default_client()
     await adspower_manager.close()
 
 
@@ -185,6 +193,10 @@ app.include_router(settings_api.router, prefix="/api/v1")
 app.include_router(license_api.router, prefix="/api/v1")
 app.include_router(proxies.router, prefix="/api/v1")
 app.include_router(logs.router, prefix="/api/v1")
+app.include_router(automation.router, prefix="/api/v1")
+app.include_router(vision.router, prefix="/api/v1")
+app.include_router(human.router, prefix="/api/v1")
+app.include_router(personas.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
@@ -219,6 +231,89 @@ async def health_check():
             "license": license_status
         }
     }
+
+
+def _kill_port_processes(port: int):
+    """强制终止占用指定端口的所有进程（Windows）。"""
+    try:
+        if sys.platform == "win32":
+            # 先获取端口占用情况
+            result = subprocess.run(
+                ["powershell", "-Command",
+                 f"(Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue).OwningProcess | ForEach-Object {{ $_.ToString() }}"],
+                capture_output=True, text=True, timeout=10
+            )
+            pids = [line.strip() for line in result.stdout.strip().split("\n") if line.strip().isdigit()]
+            for pid in pids:
+                try:
+                    subprocess.run(["taskkill", "/F", "/PID", pid],
+                                   capture_output=True, timeout=10)
+                    logger.info(f"[Restart] 已终止 PID={pid}")
+                except Exception:
+                    pass
+            # 额外尝试用 netstat + findstr 方案兜底
+            if not pids:
+                result2 = subprocess.run(
+                    ["netstat", "-ano"],
+                    capture_output=True, text=True, timeout=10
+                )
+                for line in result2.stdout.split("\n"):
+                    if f":{port}" in line and "LISTENING" in line:
+                        parts = line.split()
+                        if parts and parts[-1].strip().isdigit():
+                            pid = parts[-1].strip()
+                            try:
+                                subprocess.run(["taskkill", "/F", "/PID", pid],
+                                               capture_output=True, timeout=10)
+                                logger.info(f"[Restart] 已终止 PID={pid} (netstat 方式)")
+                            except Exception:
+                                pass
+        else:
+            # Unix: fuser
+            subprocess.run(["fuser", "-k", f"{port}/tcp"],
+                           capture_output=True, timeout=10)
+    except Exception as e:
+        logger.warning(f"[Restart] 清理端口 {port} 时出错: {e}")
+
+
+@app.post("/api/v1/restart")
+async def restart_backend():
+    """
+    重启后端服务。
+
+    流程：优雅关闭 AdsPower 连接 → 返回 HTTP 200 → 延迟 0.5s 发 SIGTERM 退出。
+    Electron 感知到进程退出后，自动重新启动后端。
+    """
+    logger.warning("[Restart] 收到重启请求，正在重启后端服务...")
+
+    # 优雅关闭 AdsPower 连接
+    try:
+        from core.adspower.client import shutdown_default_client
+        await shutdown_default_client()
+        await adspower_manager.close()
+    except Exception as e:
+        logger.warning(f"[Restart] 资源清理时出错: {e}")
+
+    # 先返回 HTTP 200，确保前端收到响应
+    import json
+    from starlette.responses import Response
+    response_data = json.dumps({"success": True, "message": "后端即将重启"})
+    logger.info("[Restart] HTTP 响应已发送，后端进程即将退出")
+
+    # 延迟发 SIGTERM，确保 HTTP 响应已发送给客户端
+    def delayed_exit():
+        import time
+        time.sleep(0.5)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    import threading
+    threading.Thread(target=delayed_exit, daemon=True).start()
+
+    return Response(
+        content=response_data,
+        status_code=200,
+        media_type="application/json"
+    )
 
 
 @app.get("/api/v1/countries")

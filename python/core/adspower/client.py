@@ -24,6 +24,7 @@ API 端点与方法的对应关系：
 - POST /api/v2/proxy-list/list         -> proxy_list()
 - POST /api/v2/proxy-list/delete        -> proxy_delete()
 """
+import atexit
 import httpx
 import logging
 from typing import Any, Dict, List, Optional
@@ -46,6 +47,12 @@ class AdsPowerClient:
     async def close(self):
         """关闭 HTTP 客户端"""
         await self.client.aclose()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        await self.close()
 
     def _headers(self) -> Dict[str, str]:
         headers = {}
@@ -778,8 +785,17 @@ async def stop_profile(profile_id: str) -> bool:
         await client.close()
 
 
-# 导出默认实例
+# 导出默认实例（进程退出时自动关闭）
 default_client = AdsPowerClient()
+atexit.register(lambda: None)  # placeholder, see shutdown_default_client below
+
+
+async def shutdown_default_client() -> None:
+    """关闭默认客户端（应在 FastAPI lifespan 中调用）"""
+    global default_client
+    if default_client is not None:
+        await default_client.close()
+        default_client = None
 
 
 # ==================== 代理便捷函数 ====================

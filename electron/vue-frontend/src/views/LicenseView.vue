@@ -12,18 +12,18 @@
         <el-icon class="license-status-icon" color="#52c41a" :size="48"><CircleCheckFilled /></el-icon>
         <div class="license-status-title" style="color: #52c41a;">已激活</div>
         <div class="license-status-desc">
-          授权有效期至: {{ formatDateTime(licenseInfo.expires_at) }}
+          授权有效期至: {{ formatDateTime(licenseInfo.expire_at) }}
           <span v-if="licenseInfo.days_remaining > 0" style="color: #52c41a; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
           <span v-else style="color: #ff4d4f; margin-left: 8px;">(已过期)</span>
         </div>
       </div>
 
       <!-- 试用状态 -->
-      <div v-else-if="licenseInfo.is_trial" class="license-status trial">
+      <div v-else-if="licenseInfo.license_type === 'trial'" class="license-status trial">
         <el-icon class="license-status-icon" color="#1890ff" :size="48"><Timer /></el-icon>
         <div class="license-status-title" style="color: #1890ff;">试用中</div>
         <div class="license-status-desc">
-          试用有效期至: {{ formatDateTime(licenseInfo.expires_at) }}
+          试用有效期至: {{ formatDateTime(licenseInfo.expire_at) }}
           <span v-if="licenseInfo.days_remaining > 0" style="color: #1890ff; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
           <span v-else style="color: #ff4d4f; margin-left: 8px;">(已过期)</span>
         </div>
@@ -37,14 +37,14 @@
       </div>
 
       <!-- 授权信息详情 -->
-      <div v-if="licenseInfo.is_activated || licenseInfo.is_trial" class="license-info-grid" style="margin-bottom: 24px;">
+      <div v-if="licenseInfo.is_activated || licenseInfo.license_type === 'trial'" class="license-info-grid" style="margin-bottom: 24px;">
         <div class="license-info-item">
           <div class="license-info-label">授权类型</div>
-          <div class="license-info-value">{{ licenseInfo.is_activated ? '正式版' : '试用版' }}</div>
+          <div class="license-info-value">{{ licenseInfo.license_type === 'trial' ? '试用版' : '正式版' }}</div>
         </div>
         <div class="license-info-item">
           <div class="license-info-label">设备 ID</div>
-          <div class="license-info-value" style="font-size: 12px; word-break: break-all;">{{ licenseInfo.device_id || '-' }}</div>
+          <div class="license-info-value" style="font-size: 12px; word-break: break-all;">{{ licenseInfo.machine_id || '-' }}</div>
         </div>
         <div class="license-info-item">
           <div class="license-info-label">激活时间</div>
@@ -66,29 +66,23 @@
       <!-- 价格信息 -->
       <div v-if="!licenseInfo.is_activated || licenseInfo.days_remaining <= 7" class="license-pricing">
         <div class="pricing-card">
-          <div class="pricing-days">7 天</div>
-          <div class="pricing-price">¥10</div>
-        </div>
-        <div class="pricing-card">
           <div class="pricing-days">30 天</div>
-          <div class="pricing-price">¥30</div>
+          <div class="pricing-price">¥88</div>
         </div>
         <div class="pricing-card">
           <div class="pricing-days">90 天</div>
-          <div class="pricing-price">¥80</div>
+          <div class="pricing-price">¥188</div>
         </div>
         <div class="pricing-card">
           <div class="pricing-days">365 天</div>
-          <div class="pricing-price">¥280</div>
+          <div class="pricing-price">¥388</div>
         </div>
       </div>
 
       <!-- 联系方式 -->
       <div v-if="!licenseInfo.is_activated || licenseInfo.days_remaining <= 7" class="license-contact">
         <p><strong>客服联系方式</strong></p>
-        <p style="margin-top: 8px;">微信: survey-assistant</p>
-        <p>QQ: 123456789</p>
-        <p>邮箱: support@survey-assistant.com</p>
+        <p style="margin-top: 8px;">微信: fhai78988</p>
       </div>
 
       <!-- 激活输入框 -->
@@ -153,11 +147,13 @@ import { api, formatDateTime } from '../utils/api.js'
 const licenseInfo = ref({
   is_activated: false,
   is_trial: false,
-  expires_at: null,
+  is_activated: false,
+  expire_at: null,
   activated_at: null,
-  device_id: '',
+  machine_id: '',
   total_days: 0,
-  days_remaining: 0
+  days_remaining: 0,
+  license_type: null
 })
 const licenseKey = ref('')
 const activating = ref(false)
@@ -166,25 +162,28 @@ const deactivating = ref(false)
 const loadLicenseInfo = async () => {
   try {
     const response = await api('/license/info')
-    licenseInfo.value = response.data || {
+    // /license/info 返回 LicenseInfoResponse 直接序列化，无 data 包装
+    licenseInfo.value = response || {
       is_activated: false,
       is_trial: false,
-      expires_at: null,
+      expire_at: null,
       activated_at: null,
-      device_id: '',
+      machine_id: '',
       total_days: 0,
-      days_remaining: 0
+      days_remaining: 0,
+      license_type: null
     }
   } catch (error) {
     console.error('加载授权信息失败:', error)
     licenseInfo.value = {
       is_activated: false,
       is_trial: false,
-      expires_at: null,
+      expire_at: null,
       activated_at: null,
-      device_id: '',
+      machine_id: '',
       total_days: 0,
-      days_remaining: 0
+      days_remaining: 0,
+      license_type: null
     }
   }
 }
@@ -202,12 +201,12 @@ const activateLicense = async () => {
       body: JSON.stringify({ license_key: licenseKey.value.trim() })
     })
 
-    if (response.data?.success) {
+    if (response.success) {
       ElMessage.success('授权激活成功！')
       licenseKey.value = ''
       await loadLicenseInfo()
     } else {
-      ElMessage.error(response.data?.message || '激活失败')
+      ElMessage.error(response.error || '激活失败')
     }
   } catch (error) {
     const errorMsg = error.data?.detail?.message || error.message || '激活失败'
@@ -232,11 +231,11 @@ const deactivateLicense = async () => {
     deactivating.value = true
     try {
       const response = await api('/license/deactivate', { method: 'POST' })
-      if (response.data?.success) {
+      if (response.success) {
         ElMessage.success('解绑成功！')
         await loadLicenseInfo()
       } else {
-        ElMessage.error(response.data?.message || '解绑失败')
+        ElMessage.error(response.message || '解绑失败')
       }
     } catch (error) {
       const errorMsg = error.data?.detail?.message || error.message || '解绑失败'

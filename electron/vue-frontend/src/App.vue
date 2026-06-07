@@ -14,6 +14,10 @@
           <el-icon><Document /></el-icon>
           <span>任务管理</span>
         </el-menu-item>
+        <el-menu-item index="automation-log">
+          <el-icon><Operation /></el-icon>
+          <span>自动化日志</span>
+        </el-menu-item>
         <el-menu-item index="proxies">
           <el-icon><Connection /></el-icon>
           <span>代理管理</span>
@@ -40,6 +44,7 @@
         </div>
         <template v-else>
           <TasksView v-if="currentPage === 'tasks'" />
+          <AutomationLog v-else-if="currentPage === 'automation-log'" />
           <ProxiesView v-else-if="currentPage === 'proxies'" />
           <SettingsView v-else-if="currentPage === 'settings'" />
           <LicenseView v-else-if="currentPage === 'license'" />
@@ -53,27 +58,96 @@
         </div>
       </el-footer>
     </el-container>
+
+    <!-- 全局人工介入弹窗（最高层级） -->
+    <HumanIntervention
+      v-model="showGlobalIntervention"
+      :intervention="globalIntervention"
+      @resume="onGlobalHumanResume"
+      @skip="onGlobalHumanSkip"
+      @abort="onGlobalHumanAbort"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { waitForBackend, api } from './utils/api.js'
+import { waitForBackend, api, getPendingInterventions, humanCallback, stopAutomation } from './utils/api.js'
 import TasksView from './views/TasksView.vue'
+import AutomationLog from './views/AutomationLog.vue'
 import ProxiesView from './views/ProxiesView.vue'
 import SettingsView from './views/SettingsView.vue'
 import LicenseView from './views/LicenseView.vue'
+import HumanIntervention from './views/HumanIntervention.vue'
 
 const currentPage = ref('tasks')
 const activeMenu = ref('tasks')
 const backendConnecting = ref(true)
 const pythonConnected = ref(false)
-const octoConnected = ref(false)
+
+// 全局人工介入弹窗
+const showGlobalIntervention = ref(false)
+const globalIntervention = ref(null)
 
 const handleMenuSelect = (index) => {
   currentPage.value = index
   activeMenu.value = index
+}
+
+const onGlobalHumanResume = async (intervention) => {
+  try {
+    await humanCallback(intervention.task_id, intervention.id, 'resume')
+    ElMessage.success('已恢复自动化')
+  } catch (error) {
+    ElMessage.error('操作失败: ' + error.message)
+  }
+}
+
+const onGlobalHumanSkip = async (intervention) => {
+  try {
+    await humanCallback(intervention.task_id, intervention.id, 'skip_page')
+    ElMessage.info('已跳过当前页')
+  } catch (error) {
+    ElMessage.error('操作失败: ' + error.message)
+  }
+}
+
+const onGlobalHumanAbort = async (intervention) => {
+  try {
+    await stopAutomation(intervention.task_id)
+    await humanCallback(intervention.task_id, intervention.id, 'abort')
+    ElMessage.warning('任务已中止')
+  } catch (error) {
+    ElMessage.error('操作失败: ' + error.message)
+  }
+}
+
+// 全局轮询：检查人工介入请求
+let humanPollTimer = null
+let healthCheckTimer = null
+
+const startHumanPoll = () => {
+  stopHumanPoll()
+  humanPollTimer = setInterval(async () => {
+    try {
+      const res = await getPendingInterventions()
+      if (res.success && res.data?.pending?.length > 0) {
+        const iv = res.data.pending[0]
+        globalIntervention.value = iv
+        showGlobalIntervention.value = true
+      }
+    } catch {
+      // 忽略轮询错误
+    }
+  }, 5000)
+}
+
+const stopHumanPoll = () => {
+  if (humanPollTimer) {
+    clearInterval(humanPollTimer)
+    humanPollTimer = null
+  }
 }
 
 onMounted(async () => {
@@ -84,15 +158,24 @@ onMounted(async () => {
     ElMessage.error('后端服务启动失败，请检查日志')
   }
 
-  setInterval(async () => {
+  healthCheckTimer = setInterval(async () => {
     try {
       const response = await api('/health')
-      octoConnected.value = response.data?.octo_connected || false
       pythonConnected.value = true
     } catch {
       pythonConnected.value = false
     }
   }, 30000)
+
+  startHumanPoll()
+})
+
+onUnmounted(() => {
+  stopHumanPoll()
+  if (healthCheckTimer) {
+    clearInterval(healthCheckTimer)
+    healthCheckTimer = null
+  }
 })
 </script>
 

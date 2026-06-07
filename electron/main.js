@@ -260,11 +260,40 @@ async function waitForPythonBackend(maxWait = 30000, interval = 500) {
 }
 
 /**
+ * 杀掉占用指定端口的所有进程（Windows）
+ */
+function killPortProcesses(port) {
+  if (process.platform !== 'win32') return;
+  try {
+    const { execSync } = require('child_process');
+    // 用 netstat 查找端口占用进程
+    const output = execSync(`netstat -ano`, { encoding: 'utf8', timeout: 10000 });
+    for (const line of output.split('\n')) {
+      if (line.includes(`:${port}`) && line.includes('LISTENING')) {
+        const parts = line.trim().split(/\s+/);
+        const pid = parts[parts.length - 1];
+        if (pid && /^\d+$/.test(pid)) {
+          try {
+            execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore', timeout: 5000 });
+            log.info(`已终止端口 ${port} 上的旧进程 PID=${pid}`);
+          } catch {}
+        }
+      }
+    }
+  } catch (err) {
+    // 忽略错误，继续尝试启动
+  }
+}
+
+/**
  * 启动 Python 后端服务
  */
 function startPythonBackend() {
   log.info('正在启动 Python 后端...');
   log.info(`Python 脚本路径: ${PYTHON_SCRIPT}`);
+
+  // 启动前先杀掉端口 7898 上的旧进程，避免 Address already in use
+  killPortProcesses(PYTHON_PORT);
 
   // Windows: 查找 python.exe 并直接启动，强制 UTF-8 模式
   if (process.platform === 'win32') {
@@ -335,6 +364,10 @@ function startPythonBackend() {
       spawn('cmd', ['/c', 'taskkill', '/F', '/T', '/PID', String(pythonProcess.pid)], { stdio: 'ignore' });
     }
     pythonProcess = null;
+
+    // 进程退出后自动重启（用户点击重启按钮导致）
+    log.info('自动重新启动 Python 后端...');
+    startPythonBackend();
   });
 
   log.info('Python 后端进程已启动');

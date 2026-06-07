@@ -4,16 +4,16 @@ version = "0.1.0"
 description = "AI Survey Automation Platform"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.109.0",
-    "uvicorn[standard]>=0.27.0",
-    "pydantic>=2.5.3",
-    "pydantic-settings>=2.1.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
     "sqlalchemy>=2.0.25",
     "aiosqlite>=0.19.0",
     "playwright>=1.41.0",
     "httpx>=0.26.0",
     "python-dotenv>=1.0.0",
-    "PyYAML>=6.0.1",
+    "PyYAML>=6.0.2",
     "sse-starlette>=2.0.0",
     "cryptography>=42.0.0",
 ]
