@@ -1,162 +1,158 @@
 # -*- coding: utf-8 -*-
 """
-数据库连接和会话管理模块
+数据库连接和初始化模块
 
 作者: zhandi1949@gmail.com wx:fhai7890
 
-提供 SQLite 数据库的异步操作支持
+负责数据库连接、表创建和会话管理
 """
 import aiosqlite
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncGenerator
-
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy import create_engine
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
 
 from core.config import settings
 
+# SQLAlchemy Base for ORM models
 Base = declarative_base()
 
-# SQLite 异步连接配置
-DATABASE_URL = f"sqlite+aiosqlite:///{settings.database.path}"
-
-engine = create_async_engine(
-    DATABASE_URL,
-    echo=False,
-    future=True,
-)
-
-AsyncSessionLocal = async_sessionmaker(
-    engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-)
-
-
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """获取数据库会话的依赖注入函数"""
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
-
-
-@asynccontextmanager
-async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
-    """数据库会话上下文管理器"""
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
-
-
-async def init_db():
-    """初始化数据库表结构"""
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-
-# 数据库表创建 SQL 语句
-CREATE_TABLES_SQL = """
-CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    url TEXT NOT NULL,
-    proxy_url TEXT,  -- 代理连接字符串
-    status TEXT NOT NULL DEFAULT 'pending',
-    error_message TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS browsers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    task_id INTEGER NOT NULL,
-    octo_window_id TEXT,  -- Octo Browser 窗口ID
-    profile_uuid TEXT,    -- Octo Profile UUID
-    debug_port INTEGER,
-    ws_endpoint TEXT,
-    status TEXT NOT NULL DEFAULT 'created',  -- created, running, stopped, error
-    proxy_url TEXT,       -- 使用的代理配置
-    profile_data TEXT,    -- 用户画像数据(JSON)
-    error_message TEXT,
-    started_at DATETIME,
-    closed_at DATETIME,
-    FOREIGN KEY (task_id) REFERENCES tasks(id)
-);
-
-CREATE TABLE IF NOT EXISTS logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    task_id INTEGER,
-    browser_id INTEGER,
-    level TEXT NOT NULL,
-    message TEXT NOT NULL,
-    metadata TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-"""
+# 数据库路径
+db_path = Path(settings.database.path)
 
 
 async def create_tables():
-    """使用原始 SQL 创建数据库表"""
-    import aiosqlite
-    import logging
-    logger = logging.getLogger(__name__)
-
-    # 确保路径是 Path 对象
-    db_path = Path(settings.database.path) if isinstance(settings.database.path, str) else settings.database.path
-    logger.info(f"数据库路径: {db_path}")
+    """创建数据库表结构，并迁移旧 schema"""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    logger.info(f"数据库目录已创建: {db_path.parent}")
 
     async with aiosqlite.connect(db_path) as db:
-        logger.info("已连接数据库")
+        # 获取现有表及其列（用于迁移旧 schema）
+        async with db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ) as cursor:
+            existing_tables = {row[0] async for row in cursor}
 
-        # 创建表
+        # 迁移 tasks 表：添加 count 列（v1 schema 没有此列）
+        if "tasks" in existing_tables:
+            async with db.execute("PRAGMA table_info(tasks)") as cursor:
+                existing_cols = {row[1] async for row in cursor}
+            if "count" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN count INTEGER NOT NULL DEFAULT 1")
+            if "country" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN country TEXT NOT NULL DEFAULT 'US'")
+            if "profile_id" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN profile_id INTEGER")
+            if "error_message" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN error_message TEXT")
+            if "proxy_id" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN proxy_id INTEGER")
+            if "os_type" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN os_type TEXT NOT NULL DEFAULT ''")
+
+        # 迁移 browsers 表
+        if "browsers" in existing_tables:
+            async with db.execute("PRAGMA table_info(browsers)") as cursor:
+                existing_cols = {row[1] async for row in cursor}
+            if "profile_uuid" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN profile_uuid TEXT")
+            if "debug_port" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN debug_port INTEGER")
+            if "ws_endpoint" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN ws_endpoint TEXT")
+            if "country" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN country TEXT")
+            if "error_message" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN error_message TEXT")
+
+        # 迁移 proxies 表
+        if "proxies" in existing_tables:
+            async with db.execute("PRAGMA table_info(proxies)") as cursor:
+                existing_cols = {row[1] async for row in cursor}
+            if "protocol" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN protocol TEXT NOT NULL DEFAULT 'socks5'")
+            if "is_active" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN is_active INTEGER DEFAULT 1")
+            if "fail_count" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN fail_count INTEGER DEFAULT 0")
+            if "last_used_at" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN last_used_at DATETIME")
+            if "name" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN name TEXT")
+            if "adspower_proxy_id" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN adspower_proxy_id TEXT")
+
+        await db.commit()
+
+        # 任务表
         await db.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 url TEXT NOT NULL,
-                proxy_url TEXT,
+                count INTEGER NOT NULL DEFAULT 1,
+                country TEXT NOT NULL,
+                profile_id INTEGER,
+                proxy_id INTEGER,
                 status TEXT NOT NULL DEFAULT 'pending',
                 error_message TEXT,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        logger.info("tasks 表已创建")
 
+        # 用户画像表
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                country TEXT NOT NULL,
+                language TEXT NOT NULL DEFAULT 'en-US',
+                timezone TEXT,
+                traits TEXT NOT NULL DEFAULT '{}',
+                is_active INTEGER DEFAULT 1,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 浏览器实例表
         await db.execute("""
             CREATE TABLE IF NOT EXISTS browsers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_id INTEGER NOT NULL,
-                octo_window_id TEXT,
                 profile_uuid TEXT,
                 debug_port INTEGER,
                 ws_endpoint TEXT,
                 status TEXT NOT NULL DEFAULT 'created',
-                proxy_url TEXT,
-                profile_data TEXT,
+                country TEXT,
                 error_message TEXT,
                 started_at DATETIME,
                 closed_at DATETIME,
                 FOREIGN KEY (task_id) REFERENCES tasks(id)
             )
         """)
-        logger.info("browsers 表已创建")
 
+        # 代理配置表
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS proxies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT,
+                country TEXT NOT NULL,
+                protocol TEXT NOT NULL DEFAULT 'socks5',
+                host TEXT NOT NULL,
+                port INTEGER NOT NULL,
+                username TEXT,
+                password TEXT,
+                adspower_proxy_id TEXT,
+                is_active INTEGER DEFAULT 1,
+                fail_count INTEGER DEFAULT 0,
+                last_used_at DATETIME,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 日志表
         await db.execute("""
             CREATE TABLE IF NOT EXISTS logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,14 +164,39 @@ async def create_tables():
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        logger.info("logs 表已创建")
+
+        # 授权信息表
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS licenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                machine_id TEXT NOT NULL UNIQUE,
+                license_key TEXT,
+                token TEXT,
+                license_type TEXT,
+                expire_at DATETIME,
+                is_activated INTEGER DEFAULT 0,
+                last_verify_at DATETIME,
+                last_verify_status TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 应用设置表
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
         await db.commit()
 
-        # 创建索引
-        await db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)")
-        await db.execute("CREATE INDEX IF NOT EXISTS idx_browsers_task_id ON browsers(task_id)")
-        await db.execute("CREATE INDEX IF NOT EXISTS idx_logs_task_id ON logs(task_id)")
-        await db.commit()
 
-        logger.info("数据库初始化完成")
+async def get_db():
+    """获取数据库连接"""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        yield db

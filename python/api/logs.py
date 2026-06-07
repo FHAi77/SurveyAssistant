@@ -103,10 +103,12 @@ async def create_log(
     metadata: Optional[str] = None
 ):
     """创建日志条目"""
-    db_path = settings.database.path
+    from pathlib import Path
+    db_path = Path(settings.database.path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             """INSERT INTO logs (task_id, browser_id, level, message, metadata, created_at)
                VALUES (?, ?, ?, ?, ?, datetime('now'))""",

@@ -1,0 +1,411 @@
+<template>
+  <div class="license-container">
+    <h2 class="page-title" style="margin-bottom: 24px;">授权管理</h2>
+
+    <!-- 授权状态卡片 -->
+    <div class="license-card">
+      <h3 class="license-title">软件授权</h3>
+      <p class="license-subtitle">管理您的软件授权许可</p>
+
+      <!-- 已激活状态 -->
+      <div v-if="licenseInfo.is_activated" class="license-status activated">
+        <el-icon class="license-status-icon" color="#52c41a" :size="48"><CircleCheckFilled /></el-icon>
+        <div class="license-status-title" style="color: #52c41a;">已激活</div>
+        <div class="license-status-desc">
+          授权有效期至: {{ formatDateTime(licenseInfo.expires_at) }}
+          <span v-if="licenseInfo.days_remaining > 0" style="color: #52c41a; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
+          <span v-else style="color: #ff4d4f; margin-left: 8px;">(已过期)</span>
+        </div>
+      </div>
+
+      <!-- 试用状态 -->
+      <div v-else-if="licenseInfo.is_trial" class="license-status trial">
+        <el-icon class="license-status-icon" color="#1890ff" :size="48"><Timer /></el-icon>
+        <div class="license-status-title" style="color: #1890ff;">试用中</div>
+        <div class="license-status-desc">
+          试用有效期至: {{ formatDateTime(licenseInfo.expires_at) }}
+          <span v-if="licenseInfo.days_remaining > 0" style="color: #1890ff; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
+          <span v-else style="color: #ff4d4f; margin-left: 8px;">(已过期)</span>
+        </div>
+      </div>
+
+      <!-- 未激活/过期状态 -->
+      <div v-else class="license-status expired">
+        <el-icon class="license-status-icon" color="#ff4d4f" :size="48"><CircleCloseFilled /></el-icon>
+        <div class="license-status-title" style="color: #ff4d4f;">未激活</div>
+        <div class="license-status-desc">请购买授权码激活软件</div>
+      </div>
+
+      <!-- 授权信息详情 -->
+      <div v-if="licenseInfo.is_activated || licenseInfo.is_trial" class="license-info-grid" style="margin-bottom: 24px;">
+        <div class="license-info-item">
+          <div class="license-info-label">授权类型</div>
+          <div class="license-info-value">{{ licenseInfo.is_activated ? '正式版' : '试用版' }}</div>
+        </div>
+        <div class="license-info-item">
+          <div class="license-info-label">设备 ID</div>
+          <div class="license-info-value" style="font-size: 12px; word-break: break-all;">{{ licenseInfo.device_id || '-' }}</div>
+        </div>
+        <div class="license-info-item">
+          <div class="license-info-label">激活时间</div>
+          <div class="license-info-value">{{ formatDateTime(licenseInfo.activated_at) }}</div>
+        </div>
+        <div class="license-info-item">
+          <div class="license-info-label">授权天数</div>
+          <div class="license-info-value">{{ licenseInfo.total_days || '-' }} 天</div>
+        </div>
+      </div>
+
+      <!-- 购买二维码 -->
+      <div v-if="!licenseInfo.is_activated || licenseInfo.days_remaining <= 7" class="license-qr-section">
+        <h4 style="margin-bottom: 16px;">购买授权</h4>
+        <img src="../assets/qr.jpg" alt="购买二维码" class="license-qr" />
+        <p style="color: #666; margin-top: 8px;">扫描二维码联系客服购买授权码</p>
+      </div>
+
+      <!-- 价格信息 -->
+      <div v-if="!licenseInfo.is_activated || licenseInfo.days_remaining <= 7" class="license-pricing">
+        <div class="pricing-card">
+          <div class="pricing-days">7 天</div>
+          <div class="pricing-price">¥10</div>
+        </div>
+        <div class="pricing-card">
+          <div class="pricing-days">30 天</div>
+          <div class="pricing-price">¥30</div>
+        </div>
+        <div class="pricing-card">
+          <div class="pricing-days">90 天</div>
+          <div class="pricing-price">¥80</div>
+        </div>
+        <div class="pricing-card">
+          <div class="pricing-days">365 天</div>
+          <div class="pricing-price">¥280</div>
+        </div>
+      </div>
+
+      <!-- 联系方式 -->
+      <div v-if="!licenseInfo.is_activated || licenseInfo.days_remaining <= 7" class="license-contact">
+        <p><strong>客服联系方式</strong></p>
+        <p style="margin-top: 8px;">微信: survey-assistant</p>
+        <p>QQ: 123456789</p>
+        <p>邮箱: support@survey-assistant.com</p>
+      </div>
+
+      <!-- 激活输入框 -->
+      <div class="license-input-section">
+        <el-input
+          v-model="licenseKey"
+          placeholder="请输入授权码"
+          size="large"
+          :disabled="activating"
+        />
+        <el-button
+          type="primary"
+          size="large"
+          @click="activateLicense"
+          :loading="activating"
+        >
+          {{ licenseInfo.is_activated ? '续期' : '激活' }}
+        </el-button>
+      </div>
+
+      <!-- 解绑按钮 -->
+      <div v-if="licenseInfo.is_activated" style="text-align: center; margin-top: 24px;">
+        <el-button type="danger" plain @click="deactivateLicense" :loading="deactivating">
+          解绑当前设备
+        </el-button>
+        <p class="form-hint" style="margin-top: 8px;">解绑后可在其他设备上使用此授权码</p>
+      </div>
+    </div>
+
+    <!-- 授权说明 -->
+    <el-card>
+      <template #header>
+        <span>授权说明</span>
+      </template>
+      <el-timeline>
+        <el-timeline-item type="primary">
+          <h4>购买授权码</h4>
+          <p style="color: #666;">扫描二维码或联系客服购买授权码</p>
+        </el-timeline-item>
+        <el-timeline-item type="success">
+          <h4>输入授权码</h4>
+          <p style="color: #666;">在上方输入框中输入您获得的授权码</p>
+        </el-timeline-item>
+        <el-timeline-item type="warning">
+          <h4>点击激活</h4>
+          <p style="color: #666;">点击激活按钮完成授权绑定</p>
+        </el-timeline-item>
+        <el-timeline-item type="info">
+          <h4>开始使用</h4>
+          <p style="color: #666;">激活成功后即可使用全部功能</p>
+        </el-timeline-item>
+      </el-timeline>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api, formatDateTime } from '../utils/api.js'
+
+const licenseInfo = ref({
+  is_activated: false,
+  is_trial: false,
+  expires_at: null,
+  activated_at: null,
+  device_id: '',
+  total_days: 0,
+  days_remaining: 0
+})
+const licenseKey = ref('')
+const activating = ref(false)
+const deactivating = ref(false)
+
+const loadLicenseInfo = async () => {
+  try {
+    const response = await api('/license/info')
+    licenseInfo.value = response.data || {
+      is_activated: false,
+      is_trial: false,
+      expires_at: null,
+      activated_at: null,
+      device_id: '',
+      total_days: 0,
+      days_remaining: 0
+    }
+  } catch (error) {
+    console.error('加载授权信息失败:', error)
+    licenseInfo.value = {
+      is_activated: false,
+      is_trial: false,
+      expires_at: null,
+      activated_at: null,
+      device_id: '',
+      total_days: 0,
+      days_remaining: 0
+    }
+  }
+}
+
+const activateLicense = async () => {
+  if (!licenseKey.value.trim()) {
+    ElMessage.warning('请输入授权码')
+    return
+  }
+
+  activating.value = true
+  try {
+    const response = await api('/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ license_key: licenseKey.value.trim() })
+    })
+
+    if (response.data?.success) {
+      ElMessage.success('授权激活成功！')
+      licenseKey.value = ''
+      await loadLicenseInfo()
+    } else {
+      ElMessage.error(response.data?.message || '激活失败')
+    }
+  } catch (error) {
+    const errorMsg = error.data?.detail?.message || error.message || '激活失败'
+    ElMessage.error('激活失败: ' + errorMsg)
+  } finally {
+    activating.value = false
+  }
+}
+
+const deactivateLicense = async () => {
+  try {
+    await ElMessageBox.confirm(
+      '确定要解绑当前设备吗？解绑后授权码可在其他设备上使用。',
+      '确认解绑',
+      {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+
+    deactivating.value = true
+    try {
+      const response = await api('/license/deactivate', { method: 'POST' })
+      if (response.data?.success) {
+        ElMessage.success('解绑成功！')
+        await loadLicenseInfo()
+      } else {
+        ElMessage.error(response.data?.message || '解绑失败')
+      }
+    } catch (error) {
+      const errorMsg = error.data?.detail?.message || error.message || '解绑失败'
+      ElMessage.error('解绑失败: ' + errorMsg)
+    } finally {
+      deactivating.value = false
+    }
+  } catch (error) {
+    if (error !== 'cancel') {
+      console.error('解绑错误:', error)
+    }
+  }
+}
+
+onMounted(() => {
+  loadLicenseInfo()
+})
+</script>
+
+<style scoped>
+.page-title {
+  font-size: 20px;
+  font-weight: 500;
+  margin: 0;
+}
+
+.license-container {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.license-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 32px;
+  margin-bottom: 24px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.1);
+}
+
+.license-title {
+  text-align: center;
+  font-size: 24px;
+  margin-bottom: 8px;
+}
+
+.license-subtitle {
+  text-align: center;
+  color: #666;
+  margin-bottom: 24px;
+}
+
+.license-status {
+  text-align: center;
+  padding: 24px;
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.license-status.activated {
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+}
+
+.license-status.trial {
+  background: #e6f7ff;
+  border: 1px solid #91d5ff;
+}
+
+.license-status.expired {
+  background: #fff2f0;
+  border: 1px solid #ffccc7;
+}
+
+.license-status-icon {
+  margin-bottom: 8px;
+}
+
+.license-status-title {
+  font-size: 18px;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.license-status-desc {
+  color: #666;
+}
+
+.license-qr-section {
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.license-qr {
+  max-width: 200px;
+  border-radius: 8px;
+}
+
+.license-contact {
+  text-align: center;
+  margin-bottom: 24px;
+  padding: 16px;
+  background: #f5f5f5;
+  border-radius: 8px;
+}
+
+.license-pricing {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.pricing-card {
+  text-align: center;
+  padding: 16px 24px;
+  border: 2px solid #e8e8e8;
+  border-radius: 8px;
+  min-width: 100px;
+}
+
+.pricing-card:hover {
+  border-color: #1890ff;
+}
+
+.pricing-days {
+  font-size: 16px;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.pricing-price {
+  font-size: 24px;
+  color: #1890ff;
+  font-weight: bold;
+}
+
+.license-input-section {
+  display: flex;
+  gap: 12px;
+  max-width: 500px;
+  margin: 0 auto;
+}
+
+.license-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.license-info-item {
+  padding: 12px;
+  background: #f5f5f5;
+  border-radius: 4px;
+}
+
+.license-info-label {
+  font-size: 12px;
+  color: #666;
+  margin-bottom: 4px;
+}
+
+.license-info-value {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.form-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 4px;
+}
+</style>

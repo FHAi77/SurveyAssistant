@@ -21,6 +21,7 @@ class BrowserResponse(BaseModel):
     """浏览器响应模型"""
     id: int
     task_id: Optional[int] = None
+    adspower_profile_id: Optional[str] = None
     profile_uuid: Optional[str] = None
     debug_port: Optional[int] = None
     ws_endpoint: Optional[str] = None

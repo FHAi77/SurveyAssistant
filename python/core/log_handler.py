@@ -7,8 +7,6 @@
 提供按天轮转的日志文件存储功能
 """
 import logging
-import sys
-import os
 from pathlib import Path
 from datetime import datetime
 from logging.handlers import TimedRotatingFileHandler
@@ -33,6 +31,10 @@ def setup_logging():
     root_logger = logging.getLogger()
     root_logger.handlers = []
     root_logger.setLevel(log_level)
+
+    # 屏蔽 httpx/httpcore 的 INFO 请求日志（保留 WARNING 及以上）
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     
     # 创建按天轮转的文件 handler
     # when='midnight' 表示每天午夜轮转
@@ -53,14 +55,8 @@ def setup_logging():
     file_handler.suffix = "%Y-%m-%d.log"
     file_handler.namer = lambda name: name.replace(".log.", "_") 
     
-    # 添加控制台 handler（用于开发调试）
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(log_level)
-    console_handler.setFormatter(formatter)
-    
-    # 添加到 root logger
+    # 添加到 root logger（仅写文件，不输出到终端）
     root_logger.addHandler(file_handler)
-    root_logger.addHandler(console_handler)
     
     # 记录日志系统启动信息
     logger = logging.getLogger(__name__)

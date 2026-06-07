@@ -38,12 +38,12 @@
 ┌──────────────────────────────────────────────────────────────────┐
 │                       Python Backend                             │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
-│  │   FastAPI   │  │  SQLite DB  │  │ Octo Browser│              │
-│  │   REST API  │  │             │  │  Local API  │              │
+│  │   FastAPI   │  │  SQLite DB  │  │AdsPower    │              │
+│  │   REST API  │  │             │  │Browser API │              │
 │  └─────────────┘  └─────────────┘  └─────────────┘              │
 │                                                                   │
 │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐                │
-│  │  Octo   │ │  Proxy  │ │Browser  │ │  Play   │                │
+│  │AdsPower│ │  Proxy  │ │Browser  │ │  Play   │                │
 │  │Manager  │ │Manager  │ │Launcher │ │ wright  │                │
 │  └─────────┘ └─────────┘ └─────────┘ └─────────┘                │
 └──────────────────────────────────────────────────────────────────┘
@@ -59,7 +59,7 @@
 | 状态管理 | Zustand | 轻量状态管理 |
 | 后端框架 | FastAPI | 高性能 Python Web 框架 |
 | 数据库 | SQLite | 轻量级数据库 |
-| 浏览器 | Octo Browser | 本地已安装 |
+| 浏览器 | AdsPower Browser | 本地已安装 |
 | 自动化 | Playwright | 浏览器控制 |
 | AI 模型 | 阿里百炼 | VLM 页面理解 |
 
@@ -70,11 +70,11 @@
 - **格式**: JSON
 - **实时通信**: Server-Sent Events (SSE) 用于日志推送
 
-### 1.4 Octo Browser 说明
+### 1.4 AdsPower Browser 说明
 
-- **本地 API**: http://localhost:58888（无需 Token）
-- **代理配置**: 从 cliproxy 后台获取账号密码，配置到 Octo Browser，由 Octo 自动获取代理 IP
-- **一次性窗口**: 使用 Octo 的 One-time Profile 功能，创建后自动删除
+- **本地 API**: http://localhost:50325（无需 Token）
+- **代理配置**: 从 cliproxy 后台获取账号密码，配置到 AdsPower Browser，由 AdsPower 自动获取代理 IP
+- **环境管理**: 使用 AdsPower 的分组/环境功能，创建和管理浏览器环境
 
 ---
 
@@ -160,7 +160,7 @@ CREATE TABLE profiles (
 CREATE TABLE browsers (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id         INTEGER NOT NULL,                 -- 关联任务
-    profile_uuid    TEXT,                             -- Octo Profile UUID
+    adspower_profile_id TEXT,                             -- AdsPower Profile ID
     debug_port      INTEGER,                          -- CDP 调试端口
     ws_endpoint     TEXT,                            -- WebSocket 端点
     status          TEXT NOT NULL DEFAULT 'created', -- created, starting, running, closed, error
@@ -455,7 +455,7 @@ POST /api/v1/browsers/launch
     "success": true,
     "data": {
         "id": 1,
-        "profile_uuid": "abc-123-def",
+        "browser_id": "abc-123-def",
         "debug_port": 20001,
         "ws_endpoint": "ws://127.0.0.1:20001/devtools/browser/...",
         "status": "starting"
@@ -505,7 +505,7 @@ GET /api/v1/health
     "success": true,
     "data": {
         "status": "healthy",
-        "octo_connected": true,
+        "adspower_connected": true,
         "database": "ok"
     }
 }
@@ -623,10 +623,10 @@ project/
 │   │   ├── config.py               # 配置管理
 │   │   ├── database.py             # 数据库连接
 │   │   ├── models.py               # 数据模型
-│   │   ├── octo/                   # Octo Browser 封装
+│   │   ├── adspower/               # AdsPower Browser 封装
 │   │   │   ├── __init__.py
-│   │   │   ├── client.py           # Octo API 客户端
-│   │   │   └── manager.py          # Octo 管理器
+│   │   │   ├── client.py           # AdsPower API 客户端
+│   │   │   └── manager.py          # AdsPower 管理器
 │   │   ├── browser/                # 浏览器管理
 │   │   │   ├── __init__.py
 │   │   │   ├── launcher.py         # 浏览器启动
@@ -682,7 +682,7 @@ project/
 │                                                               │
 │  ┌─────────────────────────────────────────────────────────┐ │
 │  │                      状态栏                              │ │
-│  │  Octo Browser: 已连接  │  活跃浏览器: 3  │  CPU: 45%     │ │
+│  │  AdsPower: 已连接  │  活跃浏览器: 3  │  CPU: 45%     │ │
 │  └─────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -916,7 +916,7 @@ project/
 │  │ 23:00:01 [INFO ] [任务#1] 任务已创建                        ││
 │  │ 23:00:02 [INFO ] [任务#1] 正在启动浏览器 1/5               ││
 │  │ 23:00:03 [INFO ] [浏览器#1] 分配代理: US                   ││
-│  │ 23:00:04 [INFO ] [浏览器#1] 创建 Octo Profile...           ││
+│  │ 23:00:04 [INFO ] [浏览器#1] 创建 AdsPower Profile...           ││
 │  │ 23:00:05 [INFO ] [浏览器#1] 启动浏览器...                   ││
 │  │ 23:00:06 [DEBUG] [浏览器#1] WebSocket 连接: ws://127.0...   ││
 │  │ 23:00:07 [INFO ] [浏览器#1] 浏览器已就绪                    ││
@@ -949,7 +949,7 @@ project/
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────────┐│
-│  │  Octo Browser 配置                                         ││
+│  │  AdsPower Browser 配置                                         ││
 │  ├─────────────────────────────────────────────────────────────┤│
 │  │                                                             ││
 │  │  API 地址                                                   ││
@@ -1093,10 +1093,16 @@ project/
    根据任务国家获取对应代理配置
    │
    ▼
-2. 调用 Octo API 启动一次性窗口（One-time Profile）
-   POST http://localhost:58888/api/v2/automation/profiles/start
+2. 调用 AdsPower API 启动浏览器环境
+   POST http://localhost:50325/api/v1/group/open
+   请求示例：
    {
-     "debug_port": true,
+     "user_id": "your_user_id",
+     "group_id": "your_group_id",
+     "fingerprint": {
+       "language": "en-US",
+       "timezone": "America/New_York"
+     },
      "proxy": {
        "type": "socks5",
        "host": "us.cliproxy.io",
@@ -1108,7 +1114,7 @@ project/
    │
    ▼
 3. 获取 ws_endpoint
-   (从一次性窗口启动响应中提取)
+   (从 AdsPower 启动响应中提取)
    │
    ▼
 4. Playwright 接管
@@ -1123,8 +1129,8 @@ project/
    browsers.status = 'running'
    │
    ▼
-7. 窗口关闭后自动清理
-   (一次性窗口关闭后自动删除，无需手动清理)
+7. 窗口关闭后清理
+   (从 AdsPower 关闭浏览器后清理相关记录)
 ```
 
 ### 5.3 日志推送流程（SSE）
@@ -1244,11 +1250,11 @@ interface ProfileStore {
 ```typescript
 interface SettingsStore {
   settings: AppSettings;
-  octoStatus: 'connected' | 'disconnected' | 'checking';
+  adspowerStatus: 'connected' | 'disconnected' | 'checking';
   
   fetchSettings: () => Promise<void>;
   saveSettings: (settings: AppSettings) => Promise<void>;
-  checkOctoConnection: () => Promise<void>;
+  checkAdsPowerConnection: () => Promise<void>;
 }
 ```
 
@@ -1263,7 +1269,7 @@ interface SettingsStore {
 | API 请求失败 | 显示错误提示，自动重试 3 次 |
 | 任务创建失败 | 显示具体错误原因 |
 | SSE 连接断开 | 自动重连，丢失的日志从轮询接口补充 |
-| Octo Browser 未启动 | 引导用户启动 Octo Browser |
+| AdsPower Browser 未启动 | 引导用户启动 AdsPower Browser |
 
 ### 7.2 后端错误码定义
 
@@ -1274,7 +1280,7 @@ interface SettingsStore {
 | `TASK_NOT_FOUND` | 任务不存在 | 404 |
 | `PROFILE_NOT_FOUND` | 画像不存在 | 404 |
 | `BROWSER_NOT_FOUND` | 浏览器不存在 | 404 |
-| `OCTO_CONNECTION_FAILED` | Octo Browser 连接失败 | 503 |
+| `ADSPOWER_CONNECTION_FAILED` | AdsPower Browser 连接失败 | 503 |
 | `PROXY_NOT_CONFIGURED` | 代理未配置 | 400 |
 | `BROWSER_LAUNCH_FAILED` | 浏览器启动失败 | 500 |
 | `INTERNAL_ERROR` | 内部错误 | 500 |
@@ -1283,7 +1289,7 @@ interface SettingsStore {
 
 | 操作 | 重试次数 | 重试间隔 | 退避策略 |
 |------|----------|----------|----------|
-| Octo API 调用 | 3 | 2s, 5s, 10s | 指数退避 |
+| AdsPower API 调用 | 3 | 2s, 5s, 10s | 指数退避 |
 | 代理获取 | 3 | 1s, 2s, 5s | 线性退避 |
 | 浏览器启动 | 2 | 5s, 10s | 固定间隔 |
 | 页面加载 | 2 | 5s, 10s | 固定间隔 |
@@ -1366,9 +1372,10 @@ eventSource.addEventListener('log', (event) => {
 **配置文件位置：** `config/config.yaml`
 
 ```yaml
-# Octo Browser 配置
-octo:
-  api_url: "http://localhost:58888"
+# AdsPower Browser 配置
+adspower:
+  api_url: "http://localhost:50325"
+  user_id: ""  # AdsPower 用户 ID
   max_profiles: 20
   launch_timeout: 60  # 秒
 
@@ -1493,7 +1500,7 @@ decrypted = cipher.decrypt(encrypted).decode()
 
 | 场景 | 预期行为 |
 |------|----------|
-| Octo Browser 未启动 | 提示用户并引导启动 |
+| AdsPower Browser 未启动 | 提示用户并引导启动 |
 | 代理未配置 | 阻止任务创建，提示配置代理 |
 | 代理连接失败 | 自动重试，失败后标记代理并提示 |
 | 浏览器崩溃 | 记录错误状态，允许手动重试 |
@@ -1583,7 +1590,7 @@ publish:
 
 ### 第二阶段：Playwright 接管
 
-- 实现 Playwright 通过 CDP 连接 Octo Browser
+- 实现 Playwright 通过 CDP 连接 AdsPower Browser
 - 支持页面截图、DOM 解析、元素操作
 - 建立基础的自动化控制能力
 
@@ -1639,7 +1646,7 @@ publish:
 
 | 术语 | 说明 |
 |------|------|
-| Profile | Octo Browser 的浏览器配置文件 |
+| Profile | AdsPower Browser 的浏览器配置文件 |
 | CDP | Chrome DevTools Protocol，浏览器调试协议 |
 | SSE | Server-Sent Events，服务器推送事件 |
 | WS Endpoint | WebSocket 端点，用于 CDP 连接 |

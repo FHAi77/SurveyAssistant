@@ -52,7 +52,7 @@ let pythonProcess = null;
 
 const PYTHON_PORT = 7898;
 // Python 脚本路径（Windows 风格）
-const PYTHON_SCRIPT = path.join(__dirname, '..', '..', 'python', 'main.py').replace(/\//g, '\\');
+const PYTHON_SCRIPT = path.join(__dirname, '..', 'python', 'main.py').replace(/\//g, '\\');
 
 /**
  * 创建主窗口
@@ -79,8 +79,21 @@ function createWindow() {
     log.info('主窗口已显示');
   });
 
+  // 判断是开发模式还是生产模式
+  const isDev = process.argv.includes('--dev');
+  const distPath = path.join(__dirname, '..', 'vue-frontend', 'public', 'dist');
+  const fs = require('fs');
+  
   // 先加载页面，再清除缓存（减少等待时间）
-  mainWindow.loadFile(path.join(__dirname, '..', 'public', 'index.html'));
+  if (isDev || !fs.existsSync(path.join(distPath, 'index.html'))) {
+    // 开发模式：加载 Vite 开发服务器
+    log.info('开发模式：连接到 Vite 开发服务器 http://localhost:5173');
+    mainWindow.loadURL('http://localhost:5173');
+  } else {
+    // 生产模式：加载构建后的文件
+    log.info('生产模式：加载构建后的文件');
+    mainWindow.loadFile(path.join(distPath, 'index.html'));
+  }
   mainWindow.webContents.session.clearCache();
 
   // 处理窗口关闭事件
@@ -111,15 +124,15 @@ function createWindow() {
 function setupHotReload() {
   try {
     const chokidar = require('chokidar');
-    const publicPath = path.join(__dirname, '..', 'public');
+    const publicPath = path.join(__dirname, '..', 'vue-frontend', 'src');
     
     log.info('启用热重载，监视目录:', publicPath);
     
     // 监视 public 目录下的 html, css, js 文件
     const watcher = chokidar.watch([
-      path.join(publicPath, '**/*.html'),
-      path.join(publicPath, '**/*.css'),
-      path.join(publicPath, '**/*.js')
+      path.join(publicPath, '**/*.vue'),
+      path.join(publicPath, '**/*.js'),
+      path.join(publicPath, '**/*.css')
     ], {
       ignored: /node_modules/,
       persistent: true,
@@ -274,7 +287,7 @@ function startPythonBackend() {
 
     pythonProcess = spawn(pythonExe, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      cwd: path.join(__dirname, '..', '..'),
+      cwd: path.join(__dirname, '..'),
       env: {
         ...process.env,
         PYTHONUNBUFFERED: '1',
@@ -287,7 +300,7 @@ function startPythonBackend() {
     // Unix/Mac
     pythonProcess = spawn('python3', ['-u', PYTHON_SCRIPT], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      cwd: path.join(__dirname, '..', '..'),
+      cwd: path.join(__dirname, '..'),
       env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' }
     });
   }

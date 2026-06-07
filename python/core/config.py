@@ -29,11 +29,12 @@ class ProxyConfig(BaseModel):
     countries: List[ProxyCountry] = Field(default_factory=list)
 
 
-class OctoConfig(BaseModel):
-    """Octo Browser 浏览器配置"""
-    api_url: str = "http://localhost:58888"
+class AdsPowerConfig(BaseModel):
+    """AdsPower Browser 浏览器配置"""
+    api_url: str = "http://localhost:50325"
+    api_key: str = ""          # 分组密钥，不填则不使用认证
     max_profiles: int = 20
-    launch_timeout: int = 60
+    launch_timeout: int = 120
 
 
 class VLMConfig(BaseModel):
@@ -77,7 +78,7 @@ class LicenseConfig(BaseModel):
 
 class Settings(BaseModel):
     """主配置容器"""
-    octo: OctoConfig = Field(default_factory=OctoConfig)
+    adspower: AdsPowerConfig = Field(default_factory=AdsPowerConfig)
     vlm: VLMConfig = Field(default_factory=VLMConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     app: AppConfig = Field(default_factory=AppConfig)

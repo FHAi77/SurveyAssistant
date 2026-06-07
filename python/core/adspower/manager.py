@@ -1,0 +1,633 @@
+# -*- coding: utf-8 -*-
+"""
+AdsPower Browser 浏览器管理器
+
+作者: zhandi1949@gmail.com wx:fhai7890
+
+协调浏览器操作的中央管理器
+"""
+import asyncio
+import json
+import logging
+from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from core.adspower.client import AdsPowerClient
+from core.config import settings
+
+try:
+    import websockets
+    _HAS_WEBSOCKETS = True
+except ImportError:
+    _HAS_WEBSOCKETS = False
+
+logger = logging.getLogger(__name__)
+
+
+# OS 类型 → AdsPower random_ua 的 ua_system_version 映射表
+_UA_OS_VERSION_MAP = {
+    "Windows":   "Windows 11",
+    "Mac OS X":  "Mac OS X 15",
+    "Android":   "Android 13",
+    "iOS":       "iOS 17",
+    "Linux":     "Linux",
+}
+
+
+def _os_type_to_ua_version(os_type: str) -> Optional[str]:
+    """将 OS 类型映射为 AdsPower random_ua 的 ua_system_version 值。"""
+    if not os_type:
+        return None
+    label = os_type.strip()
+    if label == "mac":
+        label = "Mac OS X"
+    return _UA_OS_VERSION_MAP.get(label)
+
+
+def _build_fingerprint_config(
+    os_type: str,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    根据 os_type 构造 fingerprint_config。
+
+    - os_type 为空：不设置 random_ua，保留 AdsPower 默认行为
+    - os_type 有值：显式设置 random_ua，确保 UA 与 os_type 完全一致
+    """
+    ua_version = _os_type_to_ua_version(os_type)
+    if not ua_version:
+        return extra  # 空 os_type，按原样透传（不覆盖 UA）
+
+    fc: Dict[str, Any] = {"random_ua": {
+        "ua_browser": ["chrome"],
+        "ua_system_version": [ua_version],
+    }}
+    if extra:
+        fc = {**extra, **fc}  # extra 的其他指纹字段优先，random_ua 由 os_type 覆盖
+    return fc
+
+
+async def open_url_in_new_tab(ws_endpoint: str, url: str, timeout: float = 15.0) -> bool:
+    """
+    通过 CDP WebSocket 在浏览器中打开新标签页。
+
+    使用 Target.createTarget 在 browser-level WebSocket 上直接创建新的 page target，
+    避免需要先 attach 到现有 target 的复杂流程。
+
+    参数:
+        ws_endpoint: WebSocket 地址（格式 ws://host:port/...）
+        url: 目标 URL
+        timeout: 连接超时（秒）
+
+    返回:
+        是否成功
+    """
+    if not _HAS_WEBSOCKETS:
+        logger.warning("websockets 库未安装，无法通过 CDP 打开新标签页")
+        return False
+
+    try:
+        async with websockets.connect(ws_endpoint, max_size=10 * 1024 * 1024, ping_timeout=None) as ws:
+            msg_id = [0]
+
+            async def send(method: str, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                msg_id[0] += 1
+                mid = msg_id[0]
+                payload = json.dumps({"id": mid, "method": method, "params": params or {}})
+                await ws.send(payload)
+                while True:
+                    resp = await asyncio.wait_for(ws.recv(), timeout=timeout)
+                    data = json.loads(resp)
+                    if data.get("id") == mid:
+                        return data
+
+            result = await send("Target.createTarget", {"url": url})
+            if result and result.get("result", {}).get("targetId"):
+                target_id = result["result"]["targetId"]
+                logger.info(f"CDP 新标签已打开: url={url}, targetId={target_id}")
+                return True
+
+            logger.warning(f"Target.createTarget 未返回 targetId: {result}")
+            return False
+
+    except asyncio.TimeoutError:
+        logger.warning(f"CDP 连接超时，URL: {url}")
+        return False
+    except websockets.exceptions.ConnectionClosed as e:
+        logger.warning(f"CDP WebSocket 连接关闭: {e}")
+        return False
+    except Exception as e:
+        logger.warning(f"CDP 打开新标签页失败: {e}")
+        return False
+
+
+def parse_proxy_url(proxy_url: str) -> Optional[Dict[str, Any]]:
+    """
+    解析代理连接字符串
+    格式: host:port:username:password
+    返回 AdsPower 代理配置格式
+    """
+    if not proxy_url or not proxy_url.strip():
+        return None
+
+    parts = proxy_url.split(":")
+    if len(parts) not in (2, 4):
+        logger.warning(f"代理格式错误，应为 host:port 或 host:port:username:password: {proxy_url}")
+        return None
+
+    try:
+        host = parts[0]
+        port = parts[1]
+        has_auth = len(parts) == 4
+
+        proxy: Dict[str, Any] = {"type": "http", "host": host, "port": port}
+        if has_auth:
+            proxy["user"] = parts[2]
+            proxy["password"] = parts[3]
+
+        return proxy
+    except (ValueError, IndexError) as e:
+        logger.warning(f"解析代理失败: {proxy_url}, 错误: {e}")
+        return None
+
+
+@dataclass
+class BrowserInstance:
+    """浏览器实例数据类"""
+    id: int
+    task_id: int
+    profile_id: Optional[str] = None
+    debug_port: Optional[str] = None
+    ws_endpoint: Optional[str] = None
+    status: str = "created"
+    country: Optional[str] = None
+    error_message: Optional[str] = None
+    started_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
+
+
+class AdsPowerManager:
+    """AdsPower Browser 操作管理器"""
+
+    def __init__(self):
+        self.client = AdsPowerClient(
+            api_url=settings.adspower.api_url,
+            api_key=settings.adspower.api_key,
+        )
+        self.active_browsers: Dict[int, BrowserInstance] = {}
+        self._lock = asyncio.Lock()
+
+    async def close(self):
+        """关闭所有资源"""
+        await self.client.close()
+
+    async def health_check(self) -> bool:
+        """
+        检查 AdsPower Browser 是否运行中
+
+        通过调用 /status 端点判断
+        """
+        try:
+            result = await self.client.status()
+            if isinstance(result, dict):
+                code = result.get("code", -1)
+                return code == 0
+            return False
+        except Exception:
+            return False
+
+    async def get_active_profiles(self) -> List[Dict[str, Any]]:
+        """获取所有活跃的 Profile"""
+        return await self.client.profile_active()
+
+    async def get_all_profiles(self) -> List[Dict[str, Any]]:
+        """获取所有 Profile 列表（用于创建阶段判断窗口是否已存在）"""
+        return await self.client.list_profiles()
+
+    async def launch_profile(
+        self,
+        browser_id: int,
+        task_id: int,
+        profile_id: str,
+        country: str,
+        headless: bool = False,
+        launch_args: Optional[List[str]] = None,
+        delete_cache: bool = True,
+        task_url: Optional[str] = None,
+        proxy_type: str = "",
+        proxy_host: str = "",
+        proxy_port: str = "",
+        proxy_user: str = "",
+        proxy_password: str = "",
+        proxyid: str = "",
+        fingerprint_config: Optional[Dict[str, Any]] = None,
+        os_type: str = "",
+    ) -> BrowserInstance:
+        """
+        启动浏览器环境。
+
+        完整流程：
+        1. 若 profile 当前正在运行，先通过 profile_stop 关闭它
+        2. 用任务配置（代理、国家、指纹等）同步更新 profile
+        3. 调用 profile_start 启动浏览器
+
+        不同步标签页，不保留历史，每次启动都是全新环境。
+
+        参数:
+            browser_id: 数据库浏览器 ID
+            task_id: 数据库任务 ID
+            profile_id: Profile ID（环境 ID）
+            country: 国家代码
+            headless: 是否无头模式
+            launch_args: 启动参数列表
+            delete_cache: 启动时清除缓存（默认 True）
+            task_url: 启动后打开的 URL
+            proxy_type: 代理类型
+            proxy_host: 代理主机
+            proxy_port: 代理端口
+            proxy_user: 代理用户名
+            proxy_password: 代理密码
+            proxyid: 随机代理 ID
+            fingerprint_config: 指纹配置
+            os_type: 操作系统类型
+
+        返回:
+            浏览器实例
+        """
+        async with self._lock:
+            instance = BrowserInstance(
+                id=browser_id,
+                task_id=task_id,
+                profile_id=profile_id,
+                status="starting",
+                country=country,
+            )
+
+            try:
+                logger.info(
+                    f"准备启动 Profile: browser_id={browser_id}, profile_id={profile_id}, "
+                    f"country={country}, proxyid={proxyid}"
+                )
+
+                # 1. 若当前有运行中的实例，先关闭它
+                try:
+                    stop_result = await self.client.profile_stop(profile_id)
+                    stop_code = stop_result.get("code", -1)
+                    if stop_code == 0:
+                        logger.info(f"已关闭运行中的 Profile: profile_id={profile_id}")
+                    elif stop_code == 2011005:
+                        logger.info(f"Profile 未运行，无需关闭: profile_id={profile_id}")
+                    else:
+                        logger.warning(f"关闭 Profile 时收到非零响应: {stop_result}")
+                except Exception as stop_err:
+                    logger.warning(f"关闭 Profile 时出错（继续启动）: {stop_err}")
+
+                # 2. 同步任务配置到 profile
+                await self.sync_profile_config(
+                    profile_id=profile_id,
+                    country=country,
+                    proxy_type=proxy_type,
+                    proxy_host=proxy_host,
+                    proxy_port=proxy_port,
+                    proxy_user=proxy_user,
+                    proxy_password=proxy_password,
+                    proxyid=proxyid,
+                    fingerprint_config=fingerprint_config,
+                    os_type=os_type,
+                )
+
+                # 3. 启动浏览器
+                args = list(launch_args) if launch_args else []
+                result = await self.client.profile_start(
+                    profile_id=profile_id,
+                    headless=headless,
+                    launch_args=args if args else None,
+                    delete_cache=delete_cache,
+                    last_opened_tabs=False,
+                )
+
+                logger.info(f"AdsPower 启动响应: {result}")
+
+                if isinstance(result, dict):
+                    code = result.get("code")
+                    if code == 0:
+                        data = result.get("data", {})
+                        instance.debug_port = str(data.get("debug_port", ""))
+                        instance.ws_endpoint = data.get("ws", {}).get("puppeteer", "")
+                        instance.status = "running"
+                        instance.started_at = datetime.utcnow()
+                        logger.info(
+                            f"Profile 已启动: profile_id={profile_id}, ws={instance.ws_endpoint}"
+                        )
+
+                        if task_url and instance.ws_endpoint:
+                            await open_url_in_new_tab(instance.ws_endpoint, task_url)
+                    else:
+                        msg = result.get("msg", "未知错误")
+                        instance.status = "error"
+                        instance.error_message = msg
+                        logger.error(f"启动失败: {msg}")
+                        raise Exception(msg)
+                else:
+                    instance.status = "error"
+                    instance.error_message = "无效响应格式"
+                    raise Exception("无效响应格式")
+
+            except Exception as e:
+                instance.status = "error"
+                instance.error_message = str(e)
+                logger.error(f"启动异常: {e}")
+                raise
+            finally:
+                self.active_browsers[browser_id] = instance
+
+            return instance
+
+    async def stop_browser(self, browser_id: int) -> bool:
+        """
+        停止浏览器窗口
+
+        参数:
+            browser_id: 浏览器 ID
+
+        返回:
+            是否成功
+        """
+        async with self._lock:
+            if browser_id not in self.active_browsers:
+                logger.warning(f"浏览器 {browser_id} 不存在")
+                return False
+
+            instance = self.active_browsers[browser_id]
+
+            # 如果已经关闭，直接返回成功
+            if instance.status in ("closed", "stopped"):
+                logger.info(f"浏览器 {browser_id} 已经处于 {instance.status} 状态")
+                return True
+
+            try:
+                if instance.profile_id:
+                    result = await self.client.profile_stop(instance.profile_id)
+                    if isinstance(result, dict):
+                        code = result.get("code", -1)
+                        if code == 0:
+                            instance.status = "closed"
+                            instance.closed_at = datetime.utcnow()
+                            logger.info(f"浏览器 {browser_id} 已停止")
+                            return True
+                        elif code == 2011005:
+                            # 浏览器未运行（可能已经关闭）
+                            instance.status = "closed"
+                            instance.closed_at = datetime.utcnow()
+                            logger.info(f"浏览器 {browser_id} 未运行，标记为已关闭")
+                            return True
+                        else:
+                            msg = result.get("msg", "未知错误")
+                            logger.warning(f"停止浏览器失败: {msg}")
+                            return False
+                    else:
+                        logger.warning(f"停止失败: 无效响应")
+                        return False
+                else:
+                    instance.status = "closed"
+                    instance.closed_at = datetime.utcnow()
+                    return True
+
+            except Exception as e:
+                logger.error(f"停止浏览器 {browser_id} 时出错: {e}")
+                # 即使出错也尝试标记为已关闭状态
+                instance.status = "closed"
+                instance.closed_at = datetime.utcnow()
+                return False
+
+    async def get_browser(self, browser_id: int) -> Optional[BrowserInstance]:
+        """根据 ID 获取浏览器实例"""
+        return self.active_browsers.get(browser_id)
+
+    async def get_all_browsers(self) -> List[BrowserInstance]:
+        """获取所有活跃的浏览器实例"""
+        return list(self.active_browsers.values())
+
+    async def list_profiles(
+        self,
+        profile_ids: Optional[List[str]] = None,
+        tag_ids: Optional[List[str]] = None,
+        name: Optional[str] = None,
+        limit: int = 100,
+        page: int = 1,
+    ) -> Dict[str, Any]:
+        """
+        查询环境列表
+
+        参数:
+            profile_ids: 环境 ID 列表
+            tag_ids: 标签 ID 列表
+            name: 环境名称（模糊匹配）
+            limit: 每页数量
+            page: 页码
+
+        返回:
+            环境列表
+        """
+        return await self.client.query_profiles(
+            profile_ids=profile_ids,
+            tag_ids=tag_ids,
+            name=name,
+            limit=limit,
+            page=page,
+        )
+
+    async def create_profile(
+        self,
+        name: str,
+        country: str = "",
+        region: str = "",
+        city: str = "",
+        proxy_type: str = "none",
+        proxy_host: str = "",
+        proxy_port: str = "",
+        proxy_user: str = "",
+        proxy_password: str = "",
+        proxyid: str = "",
+        tabs: Optional[List[str]] = None,
+        fingerprint_config: Optional[Dict[str, Any]] = None,
+        remark: str = "",
+        os_type: str = "",
+        no_proxy: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        创建新的浏览器环境
+
+        参数:
+            name: 环境名称
+            country: 国家代码
+            region: 地区
+            city: 城市
+            proxy_type: 代理类型 (http/https/socks5/ssh/none)
+            proxy_host: 代理主机
+            proxy_port: 代理端口
+            proxy_user: 代理用户名
+            proxy_password: 代理密码
+            proxyid: AdsPower 代理 ID ("random" / "no_proxy" / 具体ID)
+            tabs: 启动时打开的标签页
+            fingerprint_config: 指纹配置
+            remark: 备注
+            os_type: 操作系统类型 ("Windows" / "Mac OS X" / "Android" / "iOS" / "Linux")，
+                    配合 random_ua 生成对应系统的随机 UA
+
+        返回:
+            创建响应
+        """
+        # 根据 os_type 构造 fingerprint_config，确保 UA 与操作系统一致
+        fingerprint_config = _build_fingerprint_config(os_type, fingerprint_config)
+
+        return await self.client.profile_create(
+            name=name,
+            country=country,
+            region=region,
+            city=city,
+            proxy_type=proxy_type,
+            proxy_host=proxy_host,
+            proxy_port=proxy_port,
+            proxy_user=proxy_user,
+            proxy_password=proxy_password,
+            proxyid=proxyid if not no_proxy else "",
+            tabs=tabs,
+            fingerprint_config=fingerprint_config,
+            remark=remark,
+            no_proxy=no_proxy,
+        )
+
+    async def create_adspower_proxy(
+        self,
+        proxy_type: str,
+        host: str,
+        port: str,
+        user: str = "",
+        password: str = "",
+        ipchecker: str = "ip2location",
+        remark: str = "",
+    ) -> str:
+        """
+        在 AdsPower 中创建代理并返回其 proxy_id
+
+        返回:
+            proxy_id 字符串，失败返回空字符串
+        """
+        proxy_config = {
+            "type": proxy_type,
+            "host": host,
+            "port": port,
+            "ipchecker": ipchecker,
+        }
+        if user:
+            proxy_config["user"] = user
+        if password:
+            proxy_config["password"] = password
+        if remark:
+            proxy_config["remark"] = remark
+
+        result = await self.client.proxy_create([proxy_config])
+        if result.get("code") == 0:
+            data = result.get("data", {})
+            proxy_ids = data.get("proxy_id", [])
+            if proxy_ids and len(proxy_ids) > 0:
+                return str(proxy_ids[0])
+        logger.warning(f"AdsPower 创建代理失败: {result}")
+        return ""
+
+    async def sync_profile_config(
+        self,
+        profile_id: str,
+        country: str = "",
+        proxy_type: str = "",
+        proxy_host: str = "",
+        proxy_port: str = "",
+        proxy_user: str = "",
+        proxy_password: str = "",
+        proxyid: str = "",
+        fingerprint_config: Optional[Dict[str, Any]] = None,
+        os_type: str = "",
+    ) -> bool:
+        """
+        将任务配置同步到 AdsPower 浏览器环境。
+
+        在启动窗口前调用：用任务参数更新 profile 的代理、国家、指纹等配置。
+        AdsPower 要求先 update 再 start，且 update 是幂等的。
+
+        参数:
+            profile_id: 环境 ID
+            country: 国家代码
+            proxy_type: 代理类型 (http/https/socks5/ssh/none)
+            proxy_host: 代理主机
+            proxy_port: 代理端口
+            proxy_user: 代理用户名
+            proxy_password: 代理密码
+            proxyid: 随机代理 ID ("random" / "no_proxy" / 具体ID)
+            fingerprint_config: 指纹配置
+            os_type: 操作系统类型 (Windows/Mac OS X/Android/iOS/Linux)，
+                    配合 random_ua 生成对应操作系统的 Chrome UA
+
+        返回:
+            是否同步成功
+        """
+        # 根据 os_type 构造 fingerprint_config，确保 UA 与操作系统一致
+        fc = _build_fingerprint_config(os_type, fingerprint_config)
+
+        no_proxy = not bool(proxyid or proxy_type)
+
+        result = await self.client.profile_update(
+            profile_id=profile_id,
+            country=country or None,
+            proxy_type=proxy_type or None,
+            proxy_host=proxy_host or None,
+            proxy_port=proxy_port or None,
+            proxy_user=proxy_user or None,
+            proxy_password=proxy_password or None,
+            proxyid=proxyid or None,
+            fingerprint_config=fc,
+            cookie="",
+            no_proxy=no_proxy,
+        )
+
+        code = result.get("code", -1)
+        if code == 0:
+            logger.info(f"Profile 配置已同步: profile_id={profile_id}")
+            return True
+        else:
+            logger.warning(f"Profile 配置同步失败: profile_id={profile_id}, msg={result.get('msg')}")
+            return False
+
+    async def update_adspower_proxy(
+        self,
+        proxy_id: str,
+        proxy_type: str,
+        host: str,
+        port: str,
+        user: str = "",
+        password: str = "",
+        ipchecker: str = "ip2location",
+        remark: str = "",
+    ) -> bool:
+        """在 AdsPower 中更新代理"""
+        result = await self.client.proxy_update(
+            proxy_id=proxy_id,
+            proxy_type=proxy_type,
+            host=host,
+            port=port,
+            user=user,
+            password=password,
+            ipchecker=ipchecker,
+            remark=remark,
+        )
+        return result.get("code") == 0
+
+    async def delete_adspower_proxy(self, proxy_id: str) -> bool:
+        """在 AdsPower 中删除代理"""
+        result = await self.client.proxy_delete([proxy_id])
+        return result.get("code") == 0
+
+
+# 全局管理器实例
+adspower_manager = AdsPowerManager()

@@ -33,9 +33,9 @@ if sys.platform == 'win32':
 
 from core.config import settings
 from core.database import create_tables
-from core.octo.manager import octo_manager
+from core.adspower.manager import adspower_manager
 from core.license import license_client
-from api import tasks, browsers, settings as settings_api, license as license_api
+from api import tasks, browsers, settings as settings_api, license_api, proxies, logs
 from core.log_handler import setup_logging
 
 # 配置日志系统（文件存储，每天一个文件）
@@ -95,20 +95,20 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"授权检查失败: {e}")
 
-    # 检查 Octo Browser 连接状态
+    # 检查 AdsPower Browser 连接状态
     try:
-        if await octo_manager.health_check():
-            logger.info("Octo Browser 已连接")
+        if await adspower_manager.health_check():
+            logger.info("AdsPower Browser 已连接")
         else:
-            logger.warning("Octo Browser 未连接，请启动 Octo Browser")
+            logger.warning("AdsPower Browser 未连接，请启动 AdsPower Browser")
     except Exception as e:
-        logger.warning(f"连接 Octo Browser 失败: {e}")
+        logger.warning(f"连接 AdsPower Browser 失败: {e}")
 
     yield
 
     # 关闭时清理资源
     logger.info("正在关闭 Survey Assistant...")
-    await octo_manager.close()
+    await adspower_manager.close()
 
 
 # 创建 FastAPI 应用实例
@@ -183,14 +183,16 @@ app.include_router(tasks.router, prefix="/api/v1")
 app.include_router(browsers.router, prefix="/api/v1")
 app.include_router(settings_api.router, prefix="/api/v1")
 app.include_router(license_api.router, prefix="/api/v1")
+app.include_router(proxies.router, prefix="/api/v1")
+app.include_router(logs.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
 async def health_check():
     """健康检查端点 - 检查服务状态"""
-    octo_status = False
+    adspower_status = False
     try:
-        octo_status = await octo_manager.health_check()
+        adspower_status = await adspower_manager.health_check()
     except Exception:
         pass
 
@@ -212,7 +214,7 @@ async def health_check():
         "success": True,
         "data": {
             "status": "healthy",
-            "octo_connected": octo_status,
+            "adspower_connected": adspower_status,
             "database": "ok",
             "license": license_status
         }

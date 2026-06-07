@@ -4,9 +4,8 @@
 
 作者: zhandi1949@gmail.com wx:fhai7890
 
-通过 Octo 启动浏览器并使用 Playwright 进行控制
+通过 AdsPower 启动浏览器并使用 Playwright 进行控制
 """
-import asyncio
 import logging
 from typing import Any, Dict, Optional
 
@@ -14,26 +13,28 @@ logger = logging.getLogger(__name__)
 
 
 class BrowserLauncher:
-    """通过 Octo 处理浏览器启动"""
+    """通过 AdsPower 处理浏览器启动"""
 
-    def __init__(self, octo_manager):
-        self.octo_manager = octo_manager
+    def __init__(self, adspower_manager):
+        self.adspower_manager = adspower_manager
 
     async def launch(
         self,
         browser_id: int,
         task_id: int,
         country: str,
-        url: Optional[str] = None,
-        proxy_config: Optional[Dict[str, Any]] = None
+        profile_id: str,
+        proxy_url: Optional[str] = None,
+        headless: str = "0",
     ):
         """启动浏览器实例"""
-        return await self.octo_manager.launch_browser(
+        return await self.adspower_manager.launch_profile(
             browser_id=browser_id,
             task_id=task_id,
+            profile_id=profile_id,
             country=country,
-            url=url,
-            proxy_config=proxy_config
+            proxy_url=proxy_url,
+            headless=headless,
         )
 
 
@@ -49,7 +50,7 @@ class PlaywrightController:
         通过 WebSocket 连接到浏览器
 
         参数:
-            ws_endpoint: 来自 Octo 的 WebSocket 端点
+            ws_endpoint: 来自 AdsPower 的 WebSocket 端点 (selenium)
         """
         try:
             from playwright.async_api import async_playwright

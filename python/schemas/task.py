@@ -15,7 +15,10 @@ class TaskCreate(BaseModel):
     """创建任务的请求模型"""
     name: str = Field(..., min_length=1, max_length=100)
     url: str = Field(..., min_length=1)
-    proxy_url: Optional[str] = Field(default=None, description="代理连接字符串，格式: host:port:username:password")
+    count: int = Field(default=1, ge=1, le=20, description="窗口数量")
+    country: str = Field(default="US", description="国家代码")
+    proxy_id: Optional[int] = Field(default=None, description="关联的代理ID")
+    os_type: str = Field(default="", description="OS type: Windows/Mac OS X/Android/iOS/Linux")
 
     @field_validator('url')
     @classmethod
@@ -24,25 +27,12 @@ class TaskCreate(BaseModel):
             raise ValueError('URL must start with http:// or https://')
         return v
 
-    @field_validator('proxy_url')
-    @classmethod
-    def validate_proxy_url(cls, v):
-        if v and v.strip():
-            parts = v.split(':')
-            if len(parts) != 4:
-                raise ValueError('代理格式错误，应为: host:port:username:password')
-            try:
-                int(parts[1])  # 验证端口是数字
-            except ValueError:
-                raise ValueError('代理端口必须是数字')
-        return v
-
 
 class TaskUpdate(BaseModel):
     """更新任务的请求模型"""
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     url: Optional[str] = None
-    proxy_url: Optional[str] = None  # 空字符串表示清空代理
+    proxy_id: Optional[int] = Field(default=None)  # None=不修改
     status: Optional[str] = None
 
 
@@ -54,8 +44,7 @@ class TaskStartRequest(BaseModel):
 class BrowserInfo(BaseModel):
     """任务中的浏览器信息"""
     id: int
-    octo_window_id: Optional[str] = None
-    profile_uuid: Optional[str] = None
+    adspower_profile_id: Optional[str] = None
     status: str
     proxy_url: Optional[str] = None
     profile_data: Optional[dict] = None
