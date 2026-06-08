@@ -236,7 +236,7 @@ const saveAdsPowerSettings = async () => {
     }
     await api('/settings/adspower', {
       method: 'PUT',
-      body: JSON.stringify(payload)
+      _body: payload
     })
     ElMessage.success('AdsPower Browser 配置已保存')
     editing.adspower = false
@@ -253,11 +253,11 @@ const saveVlmSettings = async () => {
   try {
     await api('/settings/vlm', {
       method: 'PUT',
-      body: JSON.stringify({
+      _body: {
         api_url: forms.vlm.api_url,
         api_key: forms.vlm.api_key || settings.value.vlm?.api_key,
         model: forms.vlm.model
-      })
+      }
     })
     ElMessage.success('VLM 配置已保存')
     editing.vlm = false
@@ -274,11 +274,11 @@ const saveLlmSettings = async () => {
   try {
     await api('/settings/llm', {
       method: 'PUT',
-      body: JSON.stringify({
+      _body: {
         api_url: forms.llm.api_url,
         api_key: forms.llm.api_key || settings.value.llm?.api_key,
         model: forms.llm.model
-      })
+      }
     })
     ElMessage.success('LLM 配置已保存')
     editing.llm = false
@@ -295,12 +295,12 @@ const saveAppSettings = async () => {
   try {
     await api('/settings/app', {
       method: 'PUT',
-      body: JSON.stringify({
+      _body: {
         http_port: forms.app.http_port,
         log_level: forms.app.log_level,
         max_concurrent_browsers: forms.app.max_concurrent_browsers,
         browser_launch_delay: forms.app.browser_launch_delay
-      })
+      }
     })
     ElMessage.success('应用设置已保存')
     editing.app = false

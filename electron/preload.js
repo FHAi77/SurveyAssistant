@@ -1,25 +1,33 @@
 /**
- * Survey Assistant - Electron 预加载脚本
- * 
- * 作者: zhandi1949@gmail.com wx:fhai7890
- * 
- * 在渲染进程和主进程之间建立安全的通信桥梁
+ * Survey Assistant - Electron Preload Script
+ *
+ * Bridges IPC between the renderer process and the Python backend.
+ * All API calls are tunneled through main.js via ipcRenderer.
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
-// 向渲染进程暴露安全的方法
 contextBridge.exposeInMainWorld('electronAPI', {
-  // Python 后端状态
+  // Platform info
+  platform: process.platform,
+
+  // Python backend lifecycle
   getPythonStatus: () => ipcRenderer.invoke('get-python-status'),
   restartPython: () => ipcRenderer.invoke('restart-python'),
 
-  // 监听 Python 退出事件
+  // Listen for Python exit events
   onPythonExit: (callback) => {
     ipcRenderer.on('python-exit', (event, data) => callback(data));
   },
 
-  // 平台信息
-  platform: process.platform
-});
+  // Listen for backend-ready notifications from main process
+  onBackendStatus: (callback) => {
+    ipcRenderer.on('backend-status', (event, data) => callback(data));
+  },
 
-console.log('预加载脚本已加载');
+  // ----- Backend API proxy -----
+  // Tunnels all HTTP requests to the local Python backend (port 7898),
+  // so the renderer never needs to know the host/port in production.
+
+  api: (method, path, body) =>
+    ipcRenderer.invoke('backend-api', { method, path, body }),
+});

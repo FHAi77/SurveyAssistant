@@ -29,19 +29,41 @@
   "build": {
     "appId": "com.surveyassistant.app",
     "productName": "Survey Assistant",
+    "asar": false,
     "directories": {
       "output": "dist-electron"
     },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      {
+        "from": "../python_build/survey_backend",
+        "to": "survey_backend",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../python_build/data",
+        "to": "data",
+        "filter": ["**/*"]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "./vue-frontend/public/dist",
+        "to": "dist",
+        "filter": ["**/*"]
+      }
+    ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         }
       ],
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "icon": "build/icon",
+      "artifactName": "${productName}.${ext}"
     },
     "nsis": {
       "oneClick": false,

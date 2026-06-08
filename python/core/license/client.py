@@ -7,6 +7,7 @@
 与授权服务器通信，处理激活、验证和状态查询
 """
 import hashlib
+import os
 import platform
 import subprocess
 import sys
@@ -20,6 +21,26 @@ import httpx
 from core.config import settings
 
 
+def _get_data_dir() -> Path:
+    """获取数据目录路径（支持开发和打包模式）"""
+    # 检测是否在PyInstaller打包环境中
+    if getattr(sys, 'frozen', False):
+        # 打包模式：优先使用用户数据目录（Program Files 等只读）
+        # 确保目录存在
+        appdata = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
+        if appdata:
+            base_dir = Path(appdata) / 'SurveyAssistant'
+        else:
+            base_dir = Path(sys.executable).parent.parent
+    else:
+        # 开发模式：使用当前工作目录
+        base_dir = Path.cwd()
+
+    data_dir = base_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
 class LicenseClient:
     """授权客户端"""
 
@@ -31,7 +52,8 @@ class LicenseClient:
         self._expire_at: Optional[datetime] = None
         self._license_type: Optional[str] = None
         self._machine_id: str = self._get_machine_id()
-        self._local_db_path: Path = Path("data/license.json")
+        self._data_dir: Path = _get_data_dir()
+        self._local_db_path: Path = self._data_dir / "license.json"
         self._local_license: Dict[str, Any] = {}
         self._load_local_license()
 
@@ -192,6 +214,8 @@ class LicenseClient:
 
     def activate(self, license_key: str, client_version: str = "1.0.0") -> Dict[str, Any]:
         """同步方式激活授权（保持向后兼容）"""
+        import logging as _log
+        _logger = _log.getLogger("license_client.activate")
         import asyncio
         try:
             loop = asyncio.get_running_loop()
@@ -202,20 +226,37 @@ class LicenseClient:
                     self._activate_sync,
                     license_key, client_version
                 )
-                return future.result()
-        except RuntimeError:
+                result = future.result()
+                _logger.info(f"[activate wrapper] result={result}")
+                return result
+        except RuntimeError as e:
             # 没有运行中的事件循环，直接同步执行
-            return self._activate_sync(license_key, client_version)
+            _logger.info(f"[activate wrapper] 无事件循环，直接同步执行: {e}")
+            result = self._activate_sync(license_key, client_version)
+            _logger.info(f"[activate wrapper] result={result}")
+            return result
+        except Exception as e:
+            _logger.error(f"[activate wrapper] 异常: {type(e).__name__}: {e}")
+            return {"success": False, "error": f"WRAPPER_ERROR: {str(e)}"}
 
     def _activate_sync(self, license_key: str, client_version: str) -> Dict[str, Any]:
         """同步激活实现"""
+        import logging as _log
+        _logger = _log.getLogger("license_client._activate_sync")
         try:
+            _logger.info(f"[激活调试] 数据目录: {self._data_dir}")
+            _logger.info(f"[激活调试] 授权文件路径: {self._local_db_path}")
+            _logger.info(f"[激活调试] 是否打包模式: {getattr(sys, 'frozen', False)}")
+            _logger.info(f"[激活调试] sys.executable: {sys.executable}")
+            _logger.info(f"[激活调试] 当前工作目录: {Path.cwd()}")
+
             request_data = {
                 "license_key": license_key.strip(),
                 "machine_id": self._machine_id,
                 "software_name": self._software_name,
                 "client_version": client_version
             }
+            _logger.info(f"[激活请求] server={self._server_url} machine_id={self._machine_id}")
 
             resp = httpx.post(
                 f"{self._server_url}/api/license/activate",
@@ -223,9 +264,7 @@ class LicenseClient:
                 timeout=30.0
             )
 
-            print(f"[LICENSE] 响应状态码: {resp.status_code}")
-            print(f"[LICENSE] 响应内容: {resp.text}")
-            print("=" * 60)
+            _logger.info(f"[激活响应] status={resp.status_code} body={resp.text}")
 
             data = resp.json()
 
@@ -241,11 +280,34 @@ class LicenseClient:
 
             return data
         except httpx.TimeoutException:
-            return {"success": False, "error": "TIMEOUT"}
-        except httpx.ConnectError:
-            return {"success": False, "error": "CONNECTION_ERROR"}
+            _logger.error("[激活异常] TIMEOUT")
+            return {"success": False, "error": "TIMEOUT", "http_status": None, "server_response": None}
+        except httpx.ConnectError as e:
+            _logger.error(f"[激活异常] CONNECTION_ERROR: {e}")
+            return {"success": False, "error": "CONNECTION_ERROR", "http_status": None, "server_response": None}
+        except httpx.HTTPStatusError as e:
+            raw_body = e.response.text
+            _logger.error(f"[激活异常] HTTP_ERROR status={e.response.status_code} body={raw_body}")
+            try:
+                body_json = e.response.json()
+                return {
+                    "success": False,
+                    "error": body_json.get("error", f"HTTP_{e.response.status_code}"),
+                    "error_detail": body_json.get("detail") or body_json.get("message") or raw_body,
+                    "http_status": e.response.status_code,
+                    "server_response": body_json
+                }
+            except Exception:
+                return {
+                    "success": False,
+                    "error": f"HTTP_{e.response.status_code}",
+                    "error_detail": raw_body,
+                    "http_status": e.response.status_code,
+                    "server_response": raw_body
+                }
         except Exception as e:
-            return {"success": False, "error": f"CLIENT_ERROR: {str(e)}"}
+            _logger.error(f"[激活异常] {type(e).__name__}: {e}")
+            return {"success": False, "error": f"CLIENT_ERROR: {str(e)}", "http_status": None, "server_response": None}
 
     def verify(self) -> Dict[str, Any]:
         """验证授权有效性"""

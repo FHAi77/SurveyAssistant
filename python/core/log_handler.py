@@ -7,6 +7,7 @@
 提供按天轮转的日志文件存储功能
 """
 import logging
+import sys
 from pathlib import Path
 from datetime import datetime
 from logging.handlers import TimedRotatingFileHandler
@@ -14,11 +15,30 @@ from logging.handlers import TimedRotatingFileHandler
 from core.config import settings
 
 
+def _get_log_dir() -> Path:
+    """获取日志目录路径（支持开发和打包模式）"""
+    import os
+    # 检测是否在PyInstaller打包环境中
+    if getattr(sys, 'frozen', False):
+        # 打包模式：优先使用用户数据目录（Program Files 等只读）
+        appdata = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
+        if appdata:
+            base_dir = Path(appdata) / 'SurveyAssistant'
+        else:
+            base_dir = Path(sys.executable).parent.parent
+    else:
+        # 开发模式：使用当前工作目录
+        base_dir = Path.cwd()
+
+    log_dir = base_dir / "log"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    return log_dir
+
+
 def setup_logging():
     """配置日志系统：每天一个文件，存储在 log 目录中"""
     # 创建 log 目录
-    log_dir = Path("log")
-    log_dir.mkdir(exist_ok=True)
+    log_dir = _get_log_dir()
     
     # 获取日志级别
     log_level = getattr(logging, settings.app.log_level, logging.INFO)

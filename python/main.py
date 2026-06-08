@@ -16,23 +16,34 @@ import sys
 from pathlib import Path
 from contextlib import asynccontextmanager
 
+# PyInstaller 冻结环境：将 _internal/python 加入 sys.path，使 bundled 模块可被导入
+if getattr(sys, 'frozen', False):
+    _internal = getattr(sys, '_MEIPASS', None) or os.path.dirname(sys.executable)
+    _bundled_python = os.path.join(_internal, 'python')
+    if _bundled_python not in sys.path:
+        sys.path.insert(0, _bundled_python)
+    # 内部 data/ 目录（bundle 时打包的只读资源）
+    _bundled_data = os.path.join(_internal, 'data')
+    if os.path.isdir(_bundled_data):
+        os.makedirs(_bundled_data, exist_ok=True)
+else:
+    _bundled_data = None
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
-# Windows 控制台编码支持
-if sys.platform == 'win32':
+# Windows 控制台编码支持（sys.stdout 可能为 None，如 PyInstaller 打包模式）
+if sys.platform == 'win32' and sys.stdout is not None and sys.stderr is not None:
     try:
         sys.stdout.reconfigure(encoding='utf-8')
         sys.stderr.reconfigure(encoding='utf-8')
     except Exception:
-        # 旧版 Python 兼容
-        import io
-        if sys.stdout.encoding != 'utf-8':
-            sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-        if sys.stderr.encoding != 'utf-8':
-            sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+        pass
+else:
+    # PyInstaller 打包模式或 stdout 已为 None，跳过重新配置
+    pass
 
 from core.config import settings
 from core.database import create_tables
@@ -338,8 +349,9 @@ async def root():
 if __name__ == "__main__":
     import uvicorn
     # 生产模式：禁用 reload 以加快启动速度
+    # 使用直接app对象而非字符串，以支持PyInstaller打包
     uvicorn.run(
-        "main:app",
+        app,
         host="0.0.0.0",
         port=settings.app.http_port,
         reload=False,

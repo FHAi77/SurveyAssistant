@@ -7,15 +7,16 @@
  */
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { spawn } = require('child_process');
 const electronLog = require('electron-log');
 
 // 禁用默认菜单
 Menu.setApplicationMenu(null);
 
-// 配置日志文件
-electronLog.transports.file.level = 'info';
-electronLog.transports.console.level = 'debug';
+// 配置日志级别
+electronLog.transports.file.level = false;
+electronLog.transports.console.level = false;
 
 // Windows 控制台编码
 if (process.platform === 'win32') {
@@ -24,35 +25,40 @@ if (process.platform === 'win32') {
   } catch {}
 }
 
-// 创建简单的日志包装器
+// 创建日志包装器（只记录错误到文件）
 const log = {
   _electron: electronLog,
   info: (...args) => {
-    const msg = args.map(a => String(typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
-    console.log(msg);
-    electronLog.info(msg);
+    // 只输出到控制台，不写文件
+    console.log(...args);
   },
   warn: (...args) => {
-    const msg = args.map(a => String(typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
-    console.warn(msg);
-    electronLog.warn(msg);
+    // 只输出到控制台，不写文件
+    console.warn(...args);
   },
   error: (...args) => {
-    const msg = args.map(a => String(typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
-    console.error(msg);
-    electronLog.error(msg);
+    // 同时输出到控制台和文件
+    console.error(...args);
+    electronLog.error(...args);
   }
 };
 
-log.info('应用程序启动中...');
+console.log('[Main] Survey Assistant starting...');
 
 // 全局引用，防止被垃圾回收
 let mainWindow = null;
 let pythonProcess = null;
 
 const PYTHON_PORT = 7898;
-// Python 脚本路径（Windows 风格）
+// Python 脚本路径（开发模式专用，Windows 风格）
 const PYTHON_SCRIPT = path.join(__dirname, '..', 'python', 'main.py').replace(/\//g, '\\');
+
+// 判断是否为打包模式（由 electron-builder 生成）
+const isPackaged = app.isPackaged;
+// 打包模式下 Python 后端的路径（asar:false 时 __dirname = resources/app/）
+const PACKAGED_PYTHON_EXE = isPackaged
+  ? path.join(__dirname, 'survey_backend', 'survey_backend.exe').replace(/\//g, '\\')
+  : null;
 
 /**
  * 创建主窗口
@@ -73,26 +79,34 @@ function createWindow() {
     backgroundColor: '#001529'
   });
 
-  // 立即显示窗口（使用背景色避免白屏）
+  // 立即显示窗口
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
-    log.info('主窗口已显示');
   });
 
-  // 判断是开发模式还是生产模式
+  // isDev = true  => Vite dev server at http://localhost:5173
+  // isDev = false => packaged mode (nsis installed or win-unpacked)
+  //   __dirname = .../resources/app/  (asar: false)
+  //   extraResources from=vue-frontend/public/dist to=dist => .../resources/dist/
   const isDev = process.argv.includes('--dev');
-  const distPath = path.join(__dirname, '..', 'vue-frontend', 'public', 'dist');
-  const fs = require('fs');
-  
-  // 先加载页面，再清除缓存（减少等待时间）
-  if (isDev || !fs.existsSync(path.join(distPath, 'index.html'))) {
-    // 开发模式：加载 Vite 开发服务器
-    log.info('开发模式：连接到 Vite 开发服务器 http://localhost:5173');
+
+  // extraResources goes to resources/dist/ (same level as app/)
+  const extraDistPath = path.join(__dirname, '..', 'dist');
+  const frontendIndex = path.join(extraDistPath, 'index.html');
+
+  if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
+  } else if (fs.existsSync(frontendIndex)) {
+    mainWindow.loadFile(frontendIndex);
   } else {
-    // 生产模式：加载构建后的文件
-    log.info('生产模式：加载构建后的文件');
-    mainWindow.loadFile(path.join(distPath, 'index.html'));
+    // Fallback: dev build output
+    const devDistPath = path.join(__dirname, '..', '..', 'dist');
+    const devIndex = path.join(devDistPath, 'index.html');
+    if (fs.existsSync(devIndex)) {
+      mainWindow.loadFile(devIndex);
+    } else {
+      log.error('前端资源未找到');
+    }
   }
   mainWindow.webContents.session.clearCache();
 
@@ -126,9 +140,7 @@ function setupHotReload() {
     const chokidar = require('chokidar');
     const publicPath = path.join(__dirname, '..', 'vue-frontend', 'src');
     
-    log.info('启用热重载，监视目录:', publicPath);
-    
-    // 监视 public 目录下的 html, css, js 文件
+    // 监视前端文件
     const watcher = chokidar.watch([
       path.join(publicPath, '**/*.vue'),
       path.join(publicPath, '**/*.js'),
@@ -142,25 +154,19 @@ function setupHotReload() {
     let reloadTimeout = null;
     
     watcher.on('change', (filePath) => {
-      log.info(`文件变化: ${path.basename(filePath)}`);
-      
-      // 防抖，避免短时间内多次刷新
+      // 防抖
       if (reloadTimeout) {
         clearTimeout(reloadTimeout);
       }
       
       reloadTimeout = setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
-          log.info('重新加载页面...');
           mainWindow.webContents.reloadIgnoringCache();
         }
       }, 300);
     });
-    
-    log.info('热重载已启用，修改文件后自动刷新');
   } catch (err) {
-    log.warn('热重载启用失败:', err.message);
-    log.info('提示: 按 Ctrl+R 可手动刷新页面');
+    // 热重载失败，静默忽略
   }
 }
 
@@ -246,7 +252,6 @@ async function waitForPythonBackend(maxWait = 30000, interval = 500) {
       });
       
       if (isReady) {
-        log.info('Python 后端已就绪');
         return true;
       }
     } catch (err) {
@@ -255,7 +260,6 @@ async function waitForPythonBackend(maxWait = 30000, interval = 500) {
     }
   }
   
-  log.error(`等待 Python 后端超时，最后错误: ${lastError}`);
   return false;
 }
 
@@ -275,7 +279,6 @@ function killPortProcesses(port) {
         if (pid && /^\d+$/.test(pid)) {
           try {
             execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore', timeout: 5000 });
-            log.info(`已终止端口 ${port} 上的旧进程 PID=${pid}`);
           } catch {}
         }
       }
@@ -289,14 +292,32 @@ function killPortProcesses(port) {
  * 启动 Python 后端服务
  */
 function startPythonBackend() {
-  log.info('正在启动 Python 后端...');
-  log.info(`Python 脚本路径: ${PYTHON_SCRIPT}`);
-
   // 启动前先杀掉端口 7898 上的旧进程，避免 Address already in use
   killPortProcesses(PYTHON_PORT);
 
-  // Windows: 查找 python.exe 并直接启动，强制 UTF-8 模式
-  if (process.platform === 'win32') {
+  if (isPackaged) {
+    if (!fs.existsSync(PACKAGED_PYTHON_EXE)) {
+      log.error('找不到 Python 后端: ' + PACKAGED_PYTHON_EXE);
+      return;
+    }
+
+    try {
+      pythonProcess = spawn(PACKAGED_PYTHON_EXE, [], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: path.dirname(PACKAGED_PYTHON_EXE),
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
+        },
+        shell: true
+      });
+    } catch (err) {
+      log.error('spawn 失败: ' + err.message);
+      return;
+    }
+  } else if (process.platform === 'win32') {
     const PATH = process.env.PATH || '';
     const searchPaths = [
       path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python'),
@@ -312,7 +333,6 @@ function startPythonBackend() {
       log.error('未找到 python.exe，请确保 Python 已安装并加入 PATH');
       return;
     }
-    log.info(`找到 Python: ${pythonExe}`);
 
     pythonProcess = spawn(pythonExe, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -338,7 +358,7 @@ function startPythonBackend() {
   pythonProcess.stdout.on('data', (data) => {
     const message = decodeOutput(data).trim();
     if (message) {
-      log.info(`Python: ${message}`);
+      console.log('[Python] ' + message);
     }
   });
 
@@ -346,17 +366,16 @@ function startPythonBackend() {
   pythonProcess.stderr.on('data', (data) => {
     const message = decodeOutput(data).trim();
     if (message) {
-      log.warn(`Python 警告: ${message}`);
+      console.error('[Python] ' + message);
     }
   });
 
   // 处理进程错误
   pythonProcess.on('error', (err) => {
-    log.error(`启动 Python 进程失败: ${err.message}`);
+    log.error('启动 Python 进程失败: ' + err.message);
   });
 
   pythonProcess.on('exit', (code, signal) => {
-    log.info(`Python 进程退出，代码 ${code}, 信号 ${signal}`);
     if (mainWindow) {
       mainWindow.webContents.send('python-exit', { code });
     }
@@ -365,12 +384,9 @@ function startPythonBackend() {
     }
     pythonProcess = null;
 
-    // 进程退出后自动重启（用户点击重启按钮导致）
-    log.info('自动重新启动 Python 后端...');
+    // 进程退出后自动重启
     startPythonBackend();
   });
-
-  log.info('Python 后端进程已启动');
 }
 
 /**
@@ -378,7 +394,6 @@ function startPythonBackend() {
  */
 function stopPythonBackend() {
   if (pythonProcess) {
-    log.info('正在停止 Python 后端...');
     if (process.platform === 'win32') {
       spawn('cmd', ['/c', 'taskkill', '/F', '/T', '/PID', String(pythonProcess.pid)], { stdio: 'ignore' });
     } else {
@@ -399,22 +414,56 @@ ipcMain.handle('restart-python', async () => {
   return true;
 });
 
+// Proxy all backend API calls from renderer → Python backend (port 7898)
+const http = require('http');
+
+function httpRequest(method, hostname, port, path, body) {
+  return new Promise((resolve, reject) => {
+    const bodyStr = body ? JSON.stringify(body) : undefined;
+    const options = {
+      hostname,
+      port,
+      path,
+      method: method || 'GET',
+      headers: bodyStr
+        ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bodyStr) }
+        : {},
+    };
+    const req = http.request(options, (res) => {
+      let data = '';
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); }
+        catch { resolve({ raw: data, status: res.statusCode }); }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(30000, () => { req.destroy(); reject(new Error('Request timeout')); });
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
+
+ipcMain.handle('backend-api', async (event, { method, path, body }) => {
+  const API_PREFIX = '/api/v1';
+  const fullPath = path.startsWith(API_PREFIX) ? path : `${API_PREFIX}${path}`;
+  try {
+    const result = await httpRequest(method, '127.0.0.1', PYTHON_PORT, fullPath, body);
+    return { success: true, data: result };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 // 应用生命周期
 app.whenReady().then(async () => {
-  log.info('应用已就绪');
-  
-  // 先创建窗口并立即显示，让用户感知到应用正在启动
   createWindow();
-  
-  // 在后台启动 Python 后端（不阻塞窗口显示）
   startPythonBackend();
   
-  // 异步等待 Python 后端就绪，不阻塞 UI
   waitForPythonBackend(30000, 500).then(isReady => {
     if (!isReady) {
-      log.warn('Python 后端未在预期时间内就绪');
+      console.warn('[Backend] Python后端未在预期时间内就绪');
     }
-    // 通知前端后端状态
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('backend-status', { ready: isReady });
     }
@@ -422,7 +471,6 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  log.info('所有窗口已关闭');
   stopPythonBackend();
   if (process.platform !== 'darwin') {
     app.quit();
@@ -436,17 +484,17 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', () => {
-  log.info('应用程序正在退出...');
   stopPythonBackend();
 });
 
 // 处理未捕获的异常
 process.on('uncaughtException', (error) => {
-  log.error('未捕获的异常:', error);
+  log.error('未捕获的异常: ' + error.message);
 });
 
 process.on('unhandledRejection', (reason, promise) => {
-  log.error('未处理的拒绝:', reason);
+  log.error('未处理的拒绝: ' + String(reason));
+  if (reason && reason.stack) {
+    log.error(reason.stack);
+  }
 });
-
-log.info('主进程初始化完成');

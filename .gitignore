@@ -224,6 +224,8 @@ node_modules/
 dist/
 dist-electron/
 electron/node_modules/
+electron/python_src/
+python_build/
 __pycache__/
 *.pyc
 .env

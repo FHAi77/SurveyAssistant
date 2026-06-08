@@ -6,6 +6,7 @@
 """
 import asyncio
 import logging
+import sys
 import threading
 import uuid
 from typing import Any, Dict, List, Optional
@@ -16,17 +17,18 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_db_path() -> str:
-    """解析 DB 路径。以本文件位置向上 4 层到达项目根，再拼接相对路径。"""
+    """解析 DB 路径。优先使用 database.py 中的统一路径逻辑。"""
     import os
     from core.config import settings
     db_path = settings.database.path
     if os.path.isabs(db_path):
         return db_path
-    # window_manager.py 在 python/core/engine/，往上 4 层到项目根
-    cur = os.path.abspath(__file__)       # python/core/engine/window_manager.py
-    for _ in range(4):
-        cur = os.path.dirname(cur)         # python/core/ → python/ → 项目根
-    return os.path.join(cur, db_path)      # 项目根 + data/survey_assistant.db
+    # 冻结环境：使用 exe 同级 data/ 目录（portable 模式）
+    if getattr(sys, 'frozen', False):
+        exe_dir = os.path.dirname(sys.executable)
+        return os.path.join(exe_dir, db_path)
+    # 开发环境：使用当前工作目录
+    return os.path.join(os.getcwd(), db_path)
 
 
 def _update_browser_db_status(browser_id: int, automation_status: str,

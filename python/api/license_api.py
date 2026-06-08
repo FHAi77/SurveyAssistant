@@ -8,7 +8,7 @@
 """
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
+from typing import Optional, Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -34,6 +34,9 @@ class ActivateResponse(BaseModel):
     license_type: Optional[str] = None
     days_remaining: Optional[int] = None
     error: Optional[str] = None
+    error_detail: Optional[str] = None
+    http_status: Optional[int] = None
+    server_response: Optional[Any] = None
 
 
 class VerifyResponse(BaseModel):
@@ -84,6 +87,10 @@ async def activate_license(request: ActivateRequest):
     - **days_remaining**: 剩余天数
     - **error**: 错误码 (激活失败时返回)
     """
+    import logging
+    logger = logging.getLogger("license_api.activate")
+    logger.info(f"[激活请求] license_key={request.license_key[:10]}... client_version={request.client_version}")
+
     loop = asyncio.get_running_loop()
     result = await loop.run_in_executor(
         _executor, lambda: license_client.activate(
@@ -91,6 +98,7 @@ async def activate_license(request: ActivateRequest):
             client_version=request.client_version
         )
     )
+    logger.info(f"[激活结果] {result}")
 
     if result.get("success"):
         return ActivateResponse(
@@ -101,9 +109,13 @@ async def activate_license(request: ActivateRequest):
             days_remaining=result.get("days_remaining")
         )
     else:
+        # 激活失败时返回完整错误信息，便于调试
         return ActivateResponse(
             success=False,
-            error=result.get("error")
+            error=result.get("error"),
+            error_detail=result.get("error_detail"),
+            http_status=result.get("http_status"),
+            server_response=result.get("server_response")
         )
 
 

@@ -175,11 +175,11 @@ const submitForm = async () => {
     if (isEdit.value && form.value.id) {
       await api('/proxies/update', {
         method: 'POST',
-        body: JSON.stringify({ proxy_id: form.value.id, ...data })
+        _body: { proxy_id: form.value.id, ...data }
       })
       ElMessage.success('代理更新成功')
     } else {
-      await api('/proxies/create', { method: 'POST', body: JSON.stringify(data) })
+      await api('/proxies/create', { method: 'POST', _body: data })
       ElMessage.success('代理添加成功')
     }
 
@@ -205,7 +205,7 @@ const handleDelete = async (row) => {
     })
     await api('/proxies/delete', {
       method: 'POST',
-      body: JSON.stringify({ proxy_ids: [row.id] })
+      _body: { proxy_ids: [row.id] }
     })
     ElMessage.success('代理删除成功')
     loadProxies()

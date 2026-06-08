@@ -7,12 +7,39 @@
 负责数据库连接、表创建和会话管理
 """
 import aiosqlite
+import sys
 from pathlib import Path
 
 from core.config import settings
 
+
+def _get_db_path() -> Path:
+    """获取数据库路径（支持开发和打包模式）"""
+    import os
+    # 检测是否在PyInstaller打包环境中
+    if getattr(sys, 'frozen', False):
+        # 打包模式：优先使用用户数据目录（Program Files 等只读）
+        appdata = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
+        if appdata:
+            base_dir = Path(appdata) / 'SurveyAssistant'
+        else:
+            base_dir = Path(sys.executable).parent.parent
+    else:
+        # 开发模式：使用当前工作目录
+        base_dir = Path.cwd()
+
+    # 使用配置中的相对路径
+    db_relative_path = Path(settings.database.path)
+    if db_relative_path.is_absolute():
+        return db_relative_path
+    else:
+        db_path = base_dir / db_relative_path
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        return db_path
+
+
 # 数据库路径
-db_path = Path(settings.database.path)
+db_path = _get_db_path()
 
 
 async def create_tables():

@@ -452,7 +452,7 @@ const submitCreate = async () => {
       auto_stop_keywords: createForm.value.auto_stop_keywords || '',
       enable_automation: createForm.value.enable_automation ? 1 : 0,
     }
-    await api('/tasks', { method: 'POST', body: JSON.stringify(data) })
+    await api('/tasks', { method: 'POST', _body: data })
     ElMessage.success('任务创建成功')
     showCreateDialog.value = false
     loadTasks()
@@ -484,7 +484,7 @@ const submitStart = async () => {
   try {
     const res = await api(`/tasks/${currentTask.value.id}/start`, {
       method: 'POST',
-      body: JSON.stringify({ count: startForm.value.count, os_type: startForm.value.os_type })
+      _body: { count: startForm.value.count, os_type: startForm.value.os_type }
     })
     const r = res.data
 
@@ -594,7 +594,7 @@ const submitEdit = async () => {
       auto_stop_keywords: editForm.value.auto_stop_keywords || '',
       enable_automation: editForm.value.enable_automation ? 1 : 0,
     }
-    await api(`/tasks/${editForm.value.id}`, { method: 'PUT', body: JSON.stringify(data) })
+    await api(`/tasks/${editForm.value.id}`, { method: 'PUT', _body: data })
     ElMessage.success('任务更新成功')
     showEditDialog.value = false
     loadTasks()

@@ -37,23 +37,21 @@
       </div>
 
       <!-- 授权信息详情 -->
-      <div v-if="licenseInfo.is_activated || licenseInfo.license_type === 'trial'" class="license-info-grid" style="margin-bottom: 24px;">
+      <div class="license-info-grid" style="margin-bottom: 24px;">
         <div class="license-info-item">
           <div class="license-info-label">授权类型</div>
           <div class="license-info-value">{{ licenseInfo.license_type === 'trial' ? '试用版' : '正式版' }}</div>
         </div>
         <div class="license-info-item">
           <div class="license-info-label">设备 ID</div>
-          <div class="license-info-value" style="font-size: 12px; word-break: break-all;">{{ licenseInfo.machine_id || '-' }}</div>
+          <div class="license-info-value" style="font-size: 12px; word-break: break-all; color: #1890ff;">{{ licenseInfo.machine_id || '-' }}</div>
+          <div class="license-info-hint">激活失败时，请将此ID提供给客服</div>
         </div>
-        <div class="license-info-item">
-          <div class="license-info-label">激活时间</div>
-          <div class="license-info-value">{{ formatDateTime(licenseInfo.activated_at) }}</div>
-        </div>
-        <div class="license-info-item">
-          <div class="license-info-label">授权天数</div>
-          <div class="license-info-value">{{ licenseInfo.total_days || '-' }} 天</div>
-        </div>
+      </div>
+
+      <!-- 试用提示 -->
+      <div v-if="!licenseInfo.is_activated && licenseInfo.license_type !== 'trial'" class="trial-tip" style="text-align: center; color: #1890ff; margin-bottom: 16px; font-size: 14px;">
+        联系我们获取三天试用卡
       </div>
 
       <!-- 购买二维码 -->
@@ -147,7 +145,6 @@ import { api, formatDateTime } from '../utils/api.js'
 const licenseInfo = ref({
   is_activated: false,
   is_trial: false,
-  is_activated: false,
   expire_at: null,
   activated_at: null,
   machine_id: '',
@@ -195,21 +192,45 @@ const activateLicense = async () => {
   }
 
   activating.value = true
+  console.log('[License] 开始激活，请求参数:', {
+    license_key_length: licenseKey.value.trim().length,
+    method: 'POST',
+    path: '/license/activate'
+  })
   try {
     const response = await api('/license/activate', {
       method: 'POST',
-      body: JSON.stringify({ license_key: licenseKey.value.trim() })
+      _body: { license_key: licenseKey.value.trim() }
     })
+    console.log('[License] 激活响应:', JSON.stringify(response))
 
     if (response.success) {
       ElMessage.success('授权激活成功！')
       licenseKey.value = ''
       await loadLicenseInfo()
     } else {
-      ElMessage.error(response.error || '激活失败')
+      // 构建详细的错误信息
+      const parts = []
+      if (response.error) parts.push(response.error)
+      if (response.error_detail) parts.push(response.error_detail)
+      if (response.http_status) parts.push(`HTTP状态码: ${response.http_status}`)
+      if (response.server_response) {
+        const sr = JSON.stringify(response.server_response)
+        if (sr && sr !== '{}') parts.push(`服务器响应: ${sr}`)
+      }
+      const detailedMsg = parts.join(' | ')
+      console.error('[License] 激活失败详细信息:', {
+        error: response.error,
+        error_detail: response.error_detail,
+        http_status: response.http_status,
+        server_response: response.server_response,
+        machine_id: licenseInfo.value.machine_id
+      })
+      ElMessage.error(detailedMsg || '激活失败')
     }
   } catch (error) {
-    const errorMsg = error.data?.detail?.message || error.message || '激活失败'
+    const errorMsg = error.data?.detail || error.message || '激活失败'
+    console.error('[License] 激活请求异常:', error)
     ElMessage.error('激活失败: ' + errorMsg)
   } finally {
     activating.value = false
@@ -238,7 +259,7 @@ const deactivateLicense = async () => {
         ElMessage.error(response.message || '解绑失败')
       }
     } catch (error) {
-      const errorMsg = error.data?.detail?.message || error.message || '解绑失败'
+      const errorMsg = error.data?.detail || error.message || '解绑失败'
       ElMessage.error('解绑失败: ' + errorMsg)
     } finally {
       deactivating.value = false
@@ -400,6 +421,19 @@ onMounted(() => {
 .license-info-value {
   font-size: 14px;
   font-weight: 500;
+}
+
+.license-info-hint {
+  font-size: 11px;
+  color: #909399;
+  margin-top: 4px;
+}
+
+.trial-tip {
+  padding: 10px;
+  background: #e6f7ff;
+  border-radius: 6px;
+  border: 1px solid #91d5ff;
 }
 
 .form-hint {
