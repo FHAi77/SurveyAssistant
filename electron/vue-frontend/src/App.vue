@@ -26,6 +26,12 @@
           <el-icon><Setting /></el-icon>
           <span>系统配置</span>
         </el-menu-item>
+        
+        <el-menu-item index="help">
+          <el-icon><QuestionFilled /></el-icon>
+          <span>使用帮助</span>
+        </el-menu-item>
+
         <el-menu-item index="license">
           <el-icon><Key /></el-icon>
           <span>授权管理</span>
@@ -48,6 +54,7 @@
           <ProxiesView v-else-if="currentPage === 'proxies'" />
           <SettingsView v-else-if="currentPage === 'settings'" />
           <LicenseView v-else-if="currentPage === 'license'" />
+          <HelpView v-else-if="currentPage === 'help'" />
         </template>
       </el-main>
 
@@ -73,12 +80,14 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Document, Operation, Connection, Setting, Key, QuestionFilled, Loading } from '@element-plus/icons-vue'
 import { waitForBackend, api, getPendingInterventions, humanCallback, stopAutomation } from './utils/api.js'
 import TasksView from './views/TasksView.vue'
 import AutomationLog from './views/AutomationLog.vue'
 import ProxiesView from './views/ProxiesView.vue'
 import SettingsView from './views/SettingsView.vue'
 import LicenseView from './views/LicenseView.vue'
+import HelpView from './views/HelpView.vue'
 import HumanIntervention from './views/HumanIntervention.vue'
 
 const currentPage = ref('tasks')

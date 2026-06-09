@@ -55,9 +55,9 @@ const PYTHON_SCRIPT = path.join(__dirname, '..', 'python', 'main.py').replace(/\
 
 // 判断是否为打包模式（由 electron-builder 生成）
 const isPackaged = app.isPackaged;
-// 打包模式下 Python 后端的路径（asar:false 时 __dirname = resources/app/）
+// 打包模式下 Python 后端位于 resources/survey_backend
 const PACKAGED_PYTHON_EXE = isPackaged
-  ? path.join(__dirname, 'survey_backend', 'survey_backend.exe').replace(/\//g, '\\')
+  ? path.join(process.resourcesPath, 'survey_backend', 'survey_backend.exe').replace(/\//g, '\\')
   : null;
 
 /**
@@ -90,8 +90,10 @@ function createWindow() {
   //   extraResources from=vue-frontend/public/dist to=dist => .../resources/dist/
   const isDev = process.argv.includes('--dev');
 
-  // extraResources goes to resources/dist/ (same level as app/)
-  const extraDistPath = path.join(__dirname, '..', 'dist');
+  // 打包后的前端资源位于 resources/dist
+  const extraDistPath = isPackaged
+    ? path.join(process.resourcesPath, 'dist')
+    : path.join(__dirname, '..', 'dist');
   const frontendIndex = path.join(extraDistPath, 'index.html');
 
   if (isDev) {
@@ -311,7 +313,7 @@ function startPythonBackend() {
           PYTHONIOENCODING: 'utf-8',
           PYTHONUTF8: '1',
         },
-        shell: true
+        shell: false
       });
     } catch (err) {
       log.error('spawn 失败: ' + err.message);

@@ -90,7 +90,7 @@
           <el-descriptions-item label="任务 Prompt" :span="3">
             <span class="task-prompt-text">{{ currentTask.task_prompt || '（未设置）' }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="自动停止关键词">{{ currentTask.auto_stop_keywords || '（未设置）' }}</el-descriptions-item>
+          <el-descriptions-item label="自停关键词">{{ currentTask.auto_stop_keywords || '（未设置）' }}</el-descriptions-item>
           <el-descriptions-item label="启用自动化">
             <el-tag :type="currentTask.enable_automation !== 0 ? 'success' : 'info'" size="small">
               {{ currentTask.enable_automation !== 0 ? '是' : '否' }}
@@ -230,7 +230,7 @@
           />
           <div class="form-hint">描述被访用户画像和答题约束，作为 LLM 生成答案的上下文</div>
         </el-form-item>
-        <el-form-item label="自动停止关键词">
+        <el-form-item label="自停关键词">
           <el-input
             v-model="createForm.auto_stop_keywords"
             placeholder="感谢|完成|已提交（用|分隔）"
@@ -322,7 +322,7 @@
             placeholder="画像要求/答题策略"
           />
         </el-form-item>
-        <el-form-item label="自动停止关键词">
+        <el-form-item label="自停关键词">
           <el-input v-model="editForm.auto_stop_keywords" placeholder="感谢|完成|已提交" />
         </el-form-item>
         <el-form-item label="启用自动化">

@@ -36,7 +36,9 @@
     "files": [
       "main.js",
       "preload.js",
-      "package.json",
+      "package.json"
+    ],
+    "extraResources": [
       {
         "from": "../python_build/survey_backend",
         "to": "survey_backend",
@@ -46,9 +48,7 @@
         "from": "../python_build/data",
         "to": "data",
         "filter": ["**/*"]
-      }
-    ],
-    "extraResources": [
+      },
       {
         "from": "./vue-frontend/public/dist",
         "to": "dist",

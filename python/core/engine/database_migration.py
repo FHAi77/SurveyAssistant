@@ -6,12 +6,10 @@
 """
 import aiosqlite
 import logging
-from pathlib import Path
 
-from core.config import settings
+from core.database import db_path
 
 logger = logging.getLogger(__name__)
-db_path = Path(settings.database.path)
 
 
 async def migrate():

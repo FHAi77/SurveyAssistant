@@ -17,18 +17,9 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_db_path() -> str:
-    """解析 DB 路径。优先使用 database.py 中的统一路径逻辑。"""
-    import os
-    from core.config import settings
-    db_path = settings.database.path
-    if os.path.isabs(db_path):
-        return db_path
-    # 冻结环境：使用 exe 同级 data/ 目录（portable 模式）
-    if getattr(sys, 'frozen', False):
-        exe_dir = os.path.dirname(sys.executable)
-        return os.path.join(exe_dir, db_path)
-    # 开发环境：使用当前工作目录
-    return os.path.join(os.getcwd(), db_path)
+    """解析 DB 路径。复用统一数据库路径逻辑。"""
+    from core.database import db_path
+    return str(db_path)
 
 
 def _update_browser_db_status(browser_id: int, automation_status: str,
