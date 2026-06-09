@@ -4,47 +4,61 @@
 
 作者: zhandi1949@gmail.com wx:fhai7890
 
-提供基于数据库的配置管理，支持 AdsPower、VLM、应用设置的增删改查
+提供基于数据库的配置管理，支持全局浏览器、AdsPower、VLM、应用设置的增删改查。
 """
 import json
-import aiosqlite
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict
+
+import aiosqlite
 from fastapi import APIRouter
 
+from core.browser.browser_manager import (
+    DEFAULT_ACTIVE_BROWSER_CONFIG,
+    SUPPORTED_BROWSER_PROVIDERS,
+    browser_manager,
+    get_active_browser_config,
+)
 from core.config import settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 DEFAULT_CONFIG = {
+    "active_browser": deepcopy(DEFAULT_ACTIVE_BROWSER_CONFIG),
     "adspower": {
         "api_url": "http://localhost:50325",
         "api_key": "",
         "max_profiles": 20,
-        "launch_timeout": 120
+        "launch_timeout": 120,
     },
     "vlm": {
         "provider": "aliyun",
         "api_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "api_key": "",
         "model": "qwen3.5-plus",
-        "timeout": 60
+        "timeout": 60,
     },
     "llm": {
         "provider": "aliyun",
         "api_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "api_key": "",
         "model": "deepseek-v3.2",
-        "timeout": 30
+        "timeout": 30,
     },
     "app": {
         "http_port": 7898,
         "log_level": "INFO",
         "max_concurrent_browsers": 5,
-        "browser_launch_delay": 2
-    }
+        "browser_launch_delay": 2,
+    },
 }
+
+
+def _mask_api_key(value: str) -> str:
+    if not value:
+        return ""
+    return "********" + value[-4:] if len(value) > 4 else "********"
 
 
 async def get_settings_db():
@@ -55,18 +69,19 @@ async def get_settings_db():
     async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
 
-        # 确保表结构存在（使用 exec_driver_script 避免 SQL 分割问题）
         try:
-            await db.execute("""
+            await db.execute(
+                """
                 CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,
                     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
-            """)
+                """
+            )
             await db.commit()
         except (aiosqlite.OperationalError, RuntimeError):
-            pass  # 表已存在或被并发创建
+            pass
 
         cursor = await db.execute("SELECT key, value FROM app_settings")
         rows = await cursor.fetchall()
@@ -77,23 +92,26 @@ async def get_settings_db():
                 value = json.loads(row["value"])
                 keys = row["key"].split(".")
                 current = result
-                for k in keys[:-1]:
-                    if k not in current:
-                        current[k] = {}
-                    current = current[k]
+                for key in keys[:-1]:
+                    if key not in current:
+                        current[key] = {}
+                    current = current[key]
                 current[keys[-1]] = value
             except json.JSONDecodeError:
                 pass
 
+        result["active_browser"] = await get_active_browser_config()
+
         if result.get("vlm", {}).get("api_key"):
-            api_key = result["vlm"]["api_key"]
-            result["vlm"]["api_key_masked"] = "********" + api_key[-4:] if len(api_key) > 4 else "********"
+            result["vlm"]["api_key_masked"] = _mask_api_key(result["vlm"]["api_key"])
         if result.get("llm", {}).get("api_key"):
-            api_key = result["llm"]["api_key"]
-            result["llm"]["api_key_masked"] = "********" + api_key[-4:] if len(api_key) > 4 else "********"
+            result["llm"]["api_key_masked"] = _mask_api_key(result["llm"]["api_key"])
         if result.get("adspower", {}).get("api_key"):
-            api_key = result["adspower"]["api_key"]
-            result["adspower"]["api_key_masked"] = "********" + api_key[-4:] if len(api_key) > 4 else "********"
+            result["adspower"]["api_key_masked"] = _mask_api_key(result["adspower"]["api_key"])
+        if result.get("active_browser", {}).get("connection_config", {}).get("api_key"):
+            result["active_browser"]["connection_config"]["api_key_masked"] = _mask_api_key(
+                result["active_browser"]["connection_config"]["api_key"]
+            )
 
         return result
 
@@ -104,10 +122,13 @@ async def set_setting(key: str, value: Any):
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     async with aiosqlite.connect(db_path) as db:
-        await db.execute("""
+        await db.execute(
+            """
             INSERT OR REPLACE INTO app_settings (key, value, updated_at)
             VALUES (?, ?, datetime('now'))
-        """, (key, json.dumps(value)))
+            """,
+            (key, json.dumps(value, ensure_ascii=False)),
+        )
         await db.commit()
 
 
@@ -135,43 +156,78 @@ async def save_all_settings(config: Dict[str, Any]):
     return {"success": True, "message": "配置保存成功"}
 
 
+@router.get("/active-browser")
+async def get_active_browser_settings():
+    """获取当前启用的全局浏览器配置"""
+    config = await get_active_browser_config()
+    return {"success": True, "data": config}
+
+
+@router.post("/active-browser/test")
+async def test_browser_provider_connection(payload: Dict[str, Any]):
+    """测试浏览器 provider 连接"""
+    provider = payload.get("provider") or "adspower"
+    connection_config = payload.get("connection_config") or {}
+    result = await browser_manager.test_connection(provider, connection_config)
+    return {"success": True, "data": result}
+
+
+@router.put("/active-browser")
+async def switch_active_browser_settings(payload: Dict[str, Any]):
+    """切换当前启用的全局浏览器配置"""
+    provider = payload.get("provider") or "adspower"
+    connection_config = payload.get("connection_config") or {}
+    default_launch_config = payload.get("default_launch_config") or {}
+    result = await browser_manager.switch_active_provider(provider, connection_config, default_launch_config)
+    return result
+
+
+@router.get("/browser/providers")
+async def get_supported_browser_providers():
+    """获取支持的浏览器 provider 列表"""
+    items = [
+        {"value": "adspower", "label": "AdsPower", "enabled": True},
+        {"value": "octo_one_time", "label": "Octo（一次性）", "enabled": True},
+    ]
+    return {"success": True, "data": {"items": items, "values": sorted(SUPPORTED_BROWSER_PROVIDERS)}}
+
+
 @router.get("/adspower")
 async def get_adspower_settings():
     """获取 AdsPower Browser 配置"""
     config = await get_settings_db()
-    return {
-        "success": True,
-        "data": config.get("adspower", DEFAULT_CONFIG["adspower"])
-    }
+    return {"success": True, "data": config.get("adspower", DEFAULT_CONFIG["adspower"])}
 
 
 @router.put("/adspower")
 async def save_adspower_settings(adspower: Dict[str, Any]):
-    """保存 AdsPower Browser 配置"""
+    """保存 AdsPower Browser 配置，并同步到 active browser connection_config"""
+    current = await get_active_browser_config()
+    merged = {**current.get("connection_config", {}), **adspower}
     await set_setting("adspower", adspower)
+    if current.get("provider") == "adspower":
+        from datetime import datetime
+
+        now = datetime.utcnow().isoformat()
+        current["connection_config"] = merged
+        current["updated_at"] = now
+        await browser_manager.switch_active_provider("adspower", merged, current.get("default_launch_config") or {})
     return {"success": True, "message": "AdsPower Browser 配置已保存"}
 
 
 @router.post("/adspower/test")
 async def test_adspower_connection():
     """测试 AdsPower Browser 连接"""
-    from core.adspower.manager import adspower_manager
-
     config = await get_settings_db()
-    adspower_url = config.get("adspower", {}).get("api_url", "http://localhost:50325")
-    adspower_manager.client.api_url = adspower_url.rstrip("/")
-
-    try:
-        connected = await adspower_manager.health_check()
-        return {
-            "success": True,
-            "data": {"connected": connected, "message": "连接成功" if connected else "连接失败"}
-        }
-    except Exception as e:
-        return {
-            "success": True,
-            "data": {"connected": False, "message": f"连接失败: {str(e)}"}
-        }
+    adspower = config.get("adspower", DEFAULT_CONFIG["adspower"])
+    result = await browser_manager.test_connection("adspower", adspower)
+    return {
+        "success": True,
+        "data": {
+            "connected": result.get("ok", False),
+            "message": result.get("message") or "连接失败",
+        },
+    }
 
 
 @router.get("/vlm")
@@ -180,8 +236,7 @@ async def get_vlm_settings():
     config = await get_settings_db()
     vlm = config.get("vlm", DEFAULT_CONFIG["vlm"])
     if vlm.get("api_key"):
-        api_key = vlm["api_key"]
-        vlm["api_key"] = "********" + api_key[-4:] if len(api_key) > 4 else "********"
+        vlm["api_key"] = _mask_api_key(vlm["api_key"])
     return {"success": True, "data": vlm}
 
 
@@ -198,8 +253,7 @@ async def get_llm_settings():
     config = await get_settings_db()
     llm = config.get("llm", DEFAULT_CONFIG["llm"])
     if llm.get("api_key"):
-        api_key = llm["api_key"]
-        llm["api_key"] = "********" + api_key[-4:] if len(api_key) > 4 else "********"
+        llm["api_key"] = _mask_api_key(llm["api_key"])
     return {"success": True, "data": llm}
 
 

@@ -1,6 +1,17 @@
 <template>
   <div class="tasks-page">
 
+    <el-card class="provider-banner" shadow="never">
+      <div class="provider-banner__content">
+        <div>
+          <div class="provider-banner__label">当前指纹浏览器</div>
+          <div class="provider-banner__value">{{ activeBrowserLabel }}</div>
+          <div class="provider-banner__hint">任务页不再区分浏览器品牌，所有新任务默认继承这里的全局设置。</div>
+        </div>
+        <el-button link type="primary" @click="goSettings">前往设置</el-button>
+      </div>
+    </el-card>
+
     <!-- ========== 任务列表页 ========== -->
     <div v-if="!isDetailPage">
       <div class="page-header">
@@ -117,7 +128,12 @@
 
         <el-table :data="currentTask.browsers || []" v-loading="loadingBrowsers" stripe row-key="id">
           <el-table-column prop="id" label="ID" width="80" />
-          <el-table-column prop="adspower_profile_id" label="Profile ID" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="adspower_profile_id" :label="profileIdColumnLabel" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="activeBrowser.provider === 'octo_one_time'">一次性会话</span>
+              <span v-else>{{ row.adspower_profile_id }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="status" label="窗口状态" width="100">
             <template #default="{ row }">
               <el-tag :type="row.status === 'running' ? 'success' : 'info'" size="small">
@@ -347,7 +363,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import {
@@ -375,6 +391,14 @@ const closingAll = ref(false)
 
 const currentTask = ref(null)
 const isDetailPage = ref(false)
+const activeBrowser = ref({ provider: 'adspower' })
+const activeBrowserLabel = computed(() => {
+  const provider = activeBrowser.value?.provider
+  if (provider === 'octo_one_time') return 'Octo（一次性）'
+  return 'AdsPower'
+})
+const isOctoMode = computed(() => activeBrowser.value?.provider === 'octo_one_time')
+const profileIdColumnLabel = computed(() => isOctoMode.value ? '会话类型' : 'Profile ID')
 
 const licenseInfo = ref({ is_activated: false, is_trial: false, days_remaining: 0 })
 
@@ -401,6 +425,15 @@ const loadLicenseInfo = async () => {
     licenseInfo.value = res || { is_activated: false, is_trial: false, days_remaining: 0, license_type: null }
   } catch {
     licenseInfo.value = { is_activated: false, is_trial: false, days_remaining: 0, license_type: null }
+  }
+}
+
+const loadActiveBrowser = async () => {
+  try {
+    const response = await api('/settings/active-browser')
+    activeBrowser.value = response.data || { provider: 'adspower' }
+  } catch {
+    activeBrowser.value = { provider: 'adspower' }
   }
 }
 
@@ -432,6 +465,9 @@ const openCreateDialog = async () => {
   if (!licenseInfo.value.is_activated) {
     ElMessage.warning('需要有效授权才能创建任务，请先购买授权')
     return
+  }
+  if (!activeBrowser.value?.provider) {
+    await loadActiveBrowser()
   }
   await loadProxies()
   createForm.value = { name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '', enable_automation: true }
@@ -524,8 +560,14 @@ const submitStart = async () => {
     if (errType === 'LICENSE_REQUIRED') {
       await loadLicenseInfo()
     }
+    const isBrowserError = String(errDetail).includes('AdsPower') ||
+      String(errDetail).includes('Octo') ||
+      String(errDetail).includes('指纹浏览器') ||
+      String(errDetail).includes('BrowserProviderError')
     ElMessage.error({
-      message: `启动失败：${errDetail}`,
+      message: isBrowserError
+        ? `${errDetail}\n请到「系统配置 → 指纹浏览器设置」检查浏览器配置。`
+        : `启动失败：${errDetail}`,
       duration: 0,
       showClose: true,
     })
@@ -544,7 +586,10 @@ const handleStop = async (task) => {
     const stopRes = await api(`/tasks/${task.id}/stop`, { method: 'POST' })
     const failedStops = stopRes.data?.failed_stops
     if (failedStops?.length > 0) {
-      const lines = failedStops.map(f => `Profile ${f.profile_uuid}: ${f.reason}`)
+      const lines = failedStops.map(f => {
+        const id = f.browser_id || f.profile_uuid || '?'
+        return `窗口 ${id}: ${f.reason}`
+      })
       ElMessage.warning({
         message: `已关闭 ${stopRes.data?.closed_count || 0} 个窗口，失败 ${failedStops.length} 个：\n${lines.join('\n')}`,
         duration: 0,
@@ -646,7 +691,10 @@ const handleCloseAll = async () => {
     const stopRes = await api(`/tasks/${currentTask.value.id}/stop`, { method: 'POST' })
     const failedStops = stopRes.data?.failed_stops
     if (failedStops?.length > 0) {
-      const lines = failedStops.map(f => `Profile ${f.profile_uuid}: ${f.reason}`)
+      const lines = failedStops.map(f => {
+        const id = f.browser_id || f.profile_uuid || '?'
+        return `窗口 ${id}: ${f.reason}`
+      })
       ElMessage.warning({
         message: `已关闭 ${stopRes.data?.closed_count || 0} 个窗口，失败 ${failedStops.length} 个：\n${lines.join('\n')}`,
         duration: 0,
@@ -676,7 +724,10 @@ const handleStopTask = async () => {
     const stopRes = await api(`/tasks/${currentTask.value.id}/stop`, { method: 'POST' })
     const failedStops = stopRes.data?.failed_stops
     if (failedStops?.length > 0) {
-      const lines = failedStops.map(f => `Profile ${f.profile_uuid}: ${f.reason}`)
+      const lines = failedStops.map(f => {
+        const id = f.browser_id || f.profile_uuid || '?'
+        return `窗口 ${id}: ${f.reason}`
+      })
       ElMessage.warning({
         message: `已关闭 ${stopRes.data?.closed_count || 0} 个窗口，失败 ${failedStops.length} 个：\n${lines.join('\n')}`,
         duration: 0,
@@ -898,9 +949,14 @@ const stopStatusPoll = () => {
   }
 }
 
+const goSettings = () => {
+  window.location.hash = '#/settings'
+}
+
 onMounted(() => {
   loadTasks()
   loadLicenseInfo()
+  loadActiveBrowser()
 })
 
 onUnmounted(() => {
@@ -966,6 +1022,36 @@ const refreshBrowsers = async () => {
   font-size: 20px;
   font-weight: 500;
   margin: 0;
+}
+
+.provider-banner {
+  margin-bottom: 16px;
+  border: 1px solid var(--el-border-color-light);
+}
+
+.provider-banner__content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.provider-banner__label {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 4px;
+}
+
+.provider-banner__value {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.provider-banner__hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #606266;
 }
 
 /* ---- 详情页 ---- */

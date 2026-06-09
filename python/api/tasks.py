@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Depends
 from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse
 from core.database import get_db
 from core.adspower.manager import adspower_manager
+from core.browser.browser_manager import BrowserProviderError, browser_manager
 from core.engine.window_manager import get_window_manager
 from core.license import license_client
 import aiosqlite
@@ -41,6 +42,7 @@ async def get_tasks(
     total_pages = (total + page_size - 1) // page_size if total > 0 else 0
     
     # 查询任务列表
+    active_provider = await browser_manager.get_active_provider()
     items = []
     async with db.execute(
         """
@@ -90,7 +92,8 @@ async def get_tasks(
                 "enable_automation": row[14],
                 "proxy_name": row[15],
                 "total_windows": total_windows,
-                "running_windows": running_windows
+                "running_windows": running_windows,
+                "browser_provider": active_provider,
             })
     
     return {
@@ -131,6 +134,7 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
     await db.commit()
 
     # 获取创建的任务（含代理名称）
+    active_provider = await browser_manager.get_active_provider()
     async with db.execute(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
@@ -161,7 +165,8 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
                     "updated_at": row[11],
                     "proxy_name": row[12],
                     "total_windows": 0,
-                    "running_windows": 0
+                    "running_windows": 0,
+                    "browser_provider": active_provider,
                 }
             }
 
@@ -188,6 +193,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
             raise HTTPException(status_code=404, detail="任务不存在")
 
         # 查询浏览器列表
+        active_provider = await browser_manager.get_active_provider()
         browsers = []
         async with db.execute(
             """
@@ -234,6 +240,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                 "proxy_name": row[15],
                 "total_windows": len(browsers),
                 "running_windows": running_windows,
+                "browser_provider": active_provider,
                 "browsers": browsers
             }
         }
@@ -350,25 +357,14 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     task_name, task_url, country, proxy_id, os_type = task_row[1], task_row[2], task_row[3], task_row[4], task_row[5]
 
     # 查代理详情（完整配置，同步到 profile）
-    proxy_type = ""
-    proxy_host = ""
-    proxy_port = ""
-    proxy_user = ""
-    proxy_password = ""
-    proxyid = ""
-    if proxy_id:
-        async with db.execute(
-            "SELECT protocol, host, port, username, password, adspower_proxy_id FROM proxies WHERE id = ? AND is_active = 1",
-            (proxy_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                proxy_type = row[0] or ""
-                proxy_host = row[1] or ""
-                proxy_port = str(row[2]) if row[2] else ""
-                proxy_user = row[3] or ""
-                proxy_password = row[4] or ""
-                proxyid = row[5] or ""
+    from core.browser.browser_manager import ProxyConfig
+    proxy_config = await browser_manager.resolve_proxy_config(db, proxy_id)
+    proxy_type = proxy_config.protocol
+    proxy_host = proxy_config.host
+    proxy_port = proxy_config.port
+    proxy_user = proxy_config.username
+    proxy_password = proxy_config.password
+    proxyid = proxy_config.adspower_proxy_id
 
     # 查 AdsPower 中所有 Profile 列表
     all_profiles = await adspower_manager.get_all_profiles()
@@ -427,32 +423,32 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     await db.commit()
 
     # 复用已有窗口：启动并更新 DB
+    active_config = await browser_manager.get_active_config()
+    active_conn_cfg = active_config.get("connection_config") or {}
+    active_launch_cfg = active_config.get("default_launch_config") or {}
     reused, failed_reuse, created, failed_new = [], [], [], []
     for rec in reuse_list:
         browser_id, profile_id = rec["id"], rec["profile_uuid"]
         try:
-            instance = await adspower_manager.launch_profile(
+            result = await browser_manager.launch_for_task(
                 browser_id=browser_id,
                 task_id=task_id,
                 profile_id=profile_id,
                 country=country or "US",
-                task_url=task_url,
-                proxy_type=proxy_type,
-                proxy_host=proxy_host,
-                proxy_port=proxy_port,
-                proxy_user=proxy_user,
-                proxy_password=proxy_password,
-                proxyid=proxyid,
                 os_type=body_os_type or os_type or "",
+                task_url=task_url,
+                proxy_config=proxy_config,
+                connection_config=active_conn_cfg,
+                default_launch_config=active_launch_cfg,
             )
-            ws = instance.ws_endpoint or ""
-            started = instance.started_at.isoformat() if instance.started_at else None
+            ws = result.ws_endpoint
+            started = datetime.utcnow().isoformat()
             await db.execute(
                 "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
-                (instance.status, ws, started, instance.profile_id, browser_id)
+                (result.status, ws, started, result.profile_id, browser_id)
             )
             await db.commit()
-            reused.append({"browser_id": browser_id, "profile_id": instance.profile_id, "status": instance.status})
+            reused.append({"browser_id": browser_id, "profile_id": result.profile_id, "status": result.status})
         except Exception as e:
             failed_reuse.append({"browser_id": browser_id, "profile_id": profile_id, "reason": str(e)})
 
@@ -469,28 +465,25 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
             )
             db_browser_id = cursor.lastrowid
 
-            instance = await adspower_manager.launch_profile(
+            result = await browser_manager.launch_for_task(
                 browser_id=db_browser_id,
                 task_id=task_id,
                 profile_id=profile_id,
                 country=country or "US",
-                task_url=task_url,
-                proxy_type=proxy_type,
-                proxy_host=proxy_host,
-                proxy_port=proxy_port,
-                proxy_user=proxy_user,
-                proxy_password=proxy_password,
-                proxyid=proxyid,
                 os_type=body_os_type or os_type or "",
+                task_url=task_url,
+                proxy_config=proxy_config,
+                connection_config=active_conn_cfg,
+                default_launch_config=active_launch_cfg,
             )
-            ws = instance.ws_endpoint or ""
-            started = instance.started_at.isoformat() if instance.started_at else None
+            ws = result.ws_endpoint
+            started = datetime.utcnow().isoformat()
             await db.execute(
                 "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
-                (instance.status, ws, started, instance.profile_id, db_browser_id)
+                (result.status, ws, started, result.profile_id, db_browser_id)
             )
             await db.commit()
-            reused.append({"browser_id": db_browser_id, "profile_id": instance.profile_id, "status": instance.status})
+            reused.append({"browser_id": db_browser_id, "profile_id": result.profile_id, "status": result.status})
         except Exception as e:
             failed_reuse.append({"profile_id": profile_id, "reason": str(e)})
 
@@ -534,31 +527,28 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                     db_browser_id = cursor.lastrowid
                     await db.commit()
 
-                    instance = await adspower_manager.launch_profile(
+                    result = await browser_manager.launch_for_task(
                         browser_id=db_browser_id,
                         task_id=task_id,
                         profile_id=target["profile_id"],
                         country=country or "US",
-                        task_url=task_url,
-                        proxy_type=proxy_type,
-                        proxy_host=proxy_host,
-                        proxy_port=proxy_port,
-                        proxy_user=proxy_user,
-                        proxy_password=proxy_password,
-                        proxyid=proxyid,
                         os_type=body_os_type or os_type or "",
+                        task_url=task_url,
+                        proxy_config=proxy_config,
+                        connection_config=active_conn_cfg,
+                        default_launch_config=active_launch_cfg,
                     )
-                    ws = instance.ws_endpoint or ""
-                    started = instance.started_at.isoformat() if instance.started_at else None
+                    ws = result.ws_endpoint
+                    started = datetime.utcnow().isoformat()
                     await db.execute(
                         "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
-                        (instance.status, ws, started, db_browser_id)
+                        (result.status, ws, started, db_browser_id)
                     )
                     await db.commit()
                     reused_from_limit.append({
                         "browser_id": db_browser_id,
                         "profile_id": target["profile_id"],
-                        "status": instance.status,
+                        "status": result.status,
                     })
                 else:
                     failed_new.append({"index": i + 1, "reason": errmsg})
@@ -578,28 +568,25 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
             )
             db_browser_id = cursor.lastrowid
 
-            instance = await adspower_manager.launch_profile(
+            result = await browser_manager.launch_for_task(
                 browser_id=db_browser_id,
                 task_id=task_id,
                 profile_id=profile_id,
                 country=country or "US",
-                task_url=task_url,
-                proxy_type=proxy_type,
-                proxy_host=proxy_host,
-                proxy_port=proxy_port,
-                proxy_user=proxy_user,
-                proxy_password=proxy_password,
-                proxyid=proxyid,
                 os_type=body_os_type or os_type or "",
+                task_url=task_url,
+                proxy_config=proxy_config,
+                connection_config=active_conn_cfg,
+                default_launch_config=active_launch_cfg,
             )
-            ws = instance.ws_endpoint or ""
-            started = instance.started_at.isoformat() if instance.started_at else None
+            ws = result.ws_endpoint
+            started = datetime.utcnow().isoformat()
             await db.execute(
                 "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
-                (instance.status, ws, started, db_browser_id)
+                (result.status, ws, started, db_browser_id)
             )
             await db.commit()
-            created.append({"browser_id": db_browser_id, "profile_id": profile_id, "status": instance.status})
+            created.append({"browser_id": db_browser_id, "profile_id": profile_id, "status": result.status})
 
         except Exception as e:
             failed_new.append({"index": i + 1, "reason": str(e)})
@@ -640,9 +627,8 @@ async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
         await wm.stop_browser(browser_id)
         if profile_uuid:
             try:
-                result = await adspower_manager.client.profile_stop(profile_uuid)
-                code = result.get("code", -1)
-                if code == 0 or code == 2011005:
+                ok = await browser_manager.get_provider("adspower").stop(browser_id, profile_uuid)
+                if ok:
                     await db.execute(
                         "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
                         "automation_status = 'idle', current_state = '' WHERE id = ?",
@@ -652,9 +638,8 @@ async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                     failed_stops.append({
                         "browser_id": browser_id,
                         "profile_uuid": profile_uuid,
-                        "reason": result.get("msg", f"code={code}"),
+                        "reason": "关闭失败",
                     })
-                    logger.warning(f"[stop_task {task_id}] 关闭窗口失败: {result}")
             except Exception as e:
                 failed_stops.append({
                     "browser_id": browser_id,

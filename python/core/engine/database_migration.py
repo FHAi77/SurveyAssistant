@@ -56,6 +56,23 @@ async def migrate():
                 "current_state": "ALTER TABLE browsers ADD COLUMN current_state TEXT DEFAULT ''",
                 "human_intervention_count": "ALTER TABLE browsers ADD COLUMN human_intervention_count INTEGER DEFAULT 0",
             }
+            # ── 全局单浏览器模式快照字段 ──────────────────────────────────
+            # 每次运行记录实际使用的 provider，避免历史记录因切换而丢失
+            if "provider" not in cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN provider TEXT")
+                logger.info("[DB Migration] browsers 表新增字段: provider")
+            if "proxy_snapshot" not in cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN proxy_snapshot TEXT")
+                logger.info("[DB Migration] browsers 表新增字段: proxy_snapshot")
+            if "fingerprint_snapshot" not in cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN fingerprint_snapshot TEXT")
+                logger.info("[DB Migration] browsers 表新增字段: fingerprint_snapshot")
+            if "provider_response" not in cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN provider_response TEXT")
+                logger.info("[DB Migration] browsers 表新增字段: provider_response")
+            if "provider_config_snapshot" not in cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN provider_config_snapshot TEXT")
+                logger.info("[DB Migration] browsers 表新增字段: provider_config_snapshot")
             for col, sql in migrations.items():
                 if col not in cols:
                     await db.execute(sql)
