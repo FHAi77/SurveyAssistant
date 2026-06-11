@@ -5,20 +5,63 @@
 为"全局单浏览器模式"提供统一配置读写、连接测试、切换保护与
 provider 路由入口。当前优先兼容 AdsPower，并预留 Octo one-time 扩展位。
 """
+import aiohttp
 import aiosqlite
 import asyncio
 import json
-import logging
+import random
+import string
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
+
+def randomize_proxy_username(username: str) -> str:
+    """
+    处理特定格式的代理用户名，将 -sid- 和 -t- 之间的部分替换为等长随机字符串。
+    
+    格式示例: ms3s1187407-region-US-st-Alabama-city-Montgomery-sid-H7YKJV05-t-50
+              在发起代理前，将 -sid- 之后、-t- 之前的 H7YKJV05 替换为等长随机字符串
+    
+    Args:
+        username: 原始代理用户名
+        
+    Returns:
+        处理后的用户名，如果格式不匹配则返回原始用户名
+    """
+    if not username or '-sid-' not in username:
+        return username
+    
+    # 查找 -sid- 和 -t- 的位置
+    sid_index = username.find('-sid-')
+    t_index = username.find('-t-', sid_index)
+    
+    if sid_index == -1 or t_index == -1:
+        return username
+    
+    # 提取需要替换的部分
+    start = sid_index + 5  # 跳过 "-sid-"
+    end = t_index
+    
+    if start >= end:
+        return username
+    
+    # 生成等长的随机字符串（包含大小写字母和数字）
+    length = end - start
+    random_str = ''.join(random.choices(string.ascii_letters + string.digits, k=length))
+    
+    # 替换
+    new_username = username[:start] + random_str + username[end:]
+    
+    return new_username
+
+from loguru import logger
 from core.adspower.manager import adspower_manager
 from core.browser.octo_client import OctoClient
 from core.database import db_path
 
-logger = logging.getLogger(__name__)
 
 SUPPORTED_BROWSER_PROVIDERS = {"adspower", "octo_one_time"}
 
@@ -28,12 +71,12 @@ DEFAULT_ACTIVE_BROWSER_CONFIG = {
     "connection_config": {
         "api_url": "http://localhost:50325",
         "api_key": "",
-        "max_profiles": 20,
         "launch_timeout": 120,
     },
     "default_launch_config": {
-        "headless": False,
         "delete_cache": True,
+        "debug_port": True,   # Octo 需要
+        "timeout": 60,
     },
     "last_healthcheck_status": "unknown",
     "last_healthcheck_message": "未检查",
@@ -144,6 +187,8 @@ async def _get_settings_connection() -> aiosqlite.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(db_path)
     conn.row_factory = aiosqlite.Row
+    await conn.execute("PRAGMA journal_mode=WAL")
+    await conn.execute("PRAGMA busy_timeout=10000")
     await conn.execute(
         """
         CREATE TABLE IF NOT EXISTS app_settings (
@@ -183,7 +228,6 @@ def _normalize_adspower_connection_config(config: Optional[Dict[str, Any]]) -> D
     return {
         "api_url": current.get("api_url") or "http://localhost:50325",
         "api_key": current.get("api_key") or "",
-        "max_profiles": int(current.get("max_profiles") or 20),
         "launch_timeout": int(current.get("launch_timeout") or 120),
     }
 
@@ -192,9 +236,7 @@ def _normalize_octo_connection_config(config: Optional[Dict[str, Any]]) -> Dict[
     current = (config or {}).copy()
     return {
         "api_url": current.get("api_url") or "http://localhost:58888",
-        "email": current.get("email") or "",
-        "api_token": current.get("api_token") or "",
-        "country_strategy": current.get("country_strategy") or "ip",
+        "launch_timeout": int(current.get("launch_timeout") or 60),
     }
 
 
@@ -206,10 +248,13 @@ def _normalize_connection_config(provider: str, config: Optional[Dict[str, Any]]
 
 
 def _normalize_launch_defaults(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    current = (config or {}).copy()
+    current = config or {}
     return {
         "headless": bool(current.get("headless", False)),
         "delete_cache": bool(current.get("delete_cache", True)),
+        "debug_port": bool(current.get("debug_port", True)),   # Octo 需要
+        "timeout": int(current.get("timeout", 60)),             # Octo 需要
+        "start_page": current.get("start_page") or "https://ipinfo.io/json",  # Octo 启动页 URL，默认检测 IP
     }
 
 
@@ -307,6 +352,8 @@ async def save_active_browser_settings(
 
 async def has_running_browsers() -> bool:
     conn = await aiosqlite.connect(db_path)
+    await conn.execute("PRAGMA journal_mode=WAL")
+    await conn.execute("PRAGMA busy_timeout=10000")
     try:
         async with conn.execute(
             "SELECT COUNT(*) FROM browsers WHERE status = 'running' OR automation_status IN ('running', 'paused', 'waiting_human')"
@@ -322,7 +369,6 @@ async def has_running_browsers() -> bool:
 class BrowserProviderError(Exception):
     """统一 browser provider 相关异常。"""
 
-
 class AdsPowerProvider:
     """AdsPower 实现：对内复用现有稳定逻辑，对外暴露统一 launch/stop 接口。"""
 
@@ -331,8 +377,8 @@ class AdsPowerProvider:
     async def health_check(self, connection_config: Dict[str, Any]) -> Dict[str, Any]:
         api_url = (connection_config or {}).get("api_url") or "http://localhost:50325"
         api_key = (connection_config or {}).get("api_key") or ""
-        adspower_manager.client.api_url = api_url.rstrip("/")
-        adspower_manager.client.api_key = api_key
+        launch_timeout = int((connection_config or {}).get("launch_timeout") or 120)
+        adspower_manager.client.configure(api_url=api_url, api_key=api_key, timeout=launch_timeout)
         connected = await adspower_manager.health_check()
         return {
             "ok": bool(connected),
@@ -344,12 +390,12 @@ class AdsPowerProvider:
         """通过 AdsPower 启动一个浏览器窗口，返回统一 LaunchResult。"""
         api_url = (connection_config or {}).get("api_url") or "http://localhost:50325"
         api_key = (connection_config or {}).get("api_key") or ""
-        adspower_manager.client.api_url = api_url.rstrip("/")
-        adspower_manager.client.api_key = api_key
+        launch_timeout = int((connection_config or {}).get("launch_timeout") or 120)
+        adspower_manager.client.configure(api_url=api_url, api_key=api_key, timeout=launch_timeout)
 
         defaults = request.default_launch_config or {}
-        delete_cache = defaults.get("delete_cache", True)
-        headless = defaults.get("headless", False)
+        delete_cache = True  # 始终清理缓存，由 AdsPower 客户端管理 profile 限制
+        headless = True  # 始终无头模式
 
         try:
             instance = await adspower_manager.launch_profile(
@@ -404,12 +450,13 @@ class AdsPowerProvider:
         """通过 AdsPower 关闭浏览器窗口。"""
         try:
             # 切换到 AdsPower 配置（避免前序 Octo 调用留下的 URL 污染 adspower_manager.client）
-            adspower_manager.client.api_url = "http://localhost:50325"
-            adspower_manager.client.api_key = ""
             api_config = await get_active_browser_config()
             conn_cfg = api_config.get("connection_config") or {}
-            adspower_manager.client.api_url = (conn_cfg.get("api_url") or "http://localhost:50325").rstrip("/")
-            adspower_manager.client.api_key = conn_cfg.get("api_key") or ""
+            adspower_manager.client.configure(
+                api_url=(conn_cfg.get("api_url") or "http://localhost:50325"),
+                api_key=conn_cfg.get("api_key") or "",
+                timeout=int(conn_cfg.get("launch_timeout") or 120),
+            )
             return await adspower_manager.stop_browser(browser_id)
         except Exception:
             return False
@@ -420,7 +467,7 @@ class OctoOneTimeProvider:
     Octo one-time 实现：使用 Octo 桌面客户端本地 API。
 
     API 端点：http://localhost:58888
-    认证方式：email + api_token 登录（一次性，后续请求自动带 cookie）
+    认证方式：无（直接调用，本地进程通信）
     启动模式：POST /api/profiles/one_time/start 返回 ws_endpoint / debug_port
     关闭模式：POST /api/profiles/stop
     """
@@ -430,55 +477,151 @@ class OctoOneTimeProvider:
     def _build_octo_fingerprint(
         self,
         os_type: str,
-        country: str,
-        connection_config: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """根据 os_type / country / connection_config 组装 Octo fingerprint 对象。"""
-        # 映射内部 os_type → Octo os 字段
+        """
+        根据 os_type 组装 Octo fingerprint 对象，生成随机但合理的指纹参数。
+
+        每次启动都会生成不同的指纹，避免被网站检测到是同一个浏览器。
+        """
+        # Octo 只支持 win / mac / android，不支持 iOS / Linux / Android (Android 直接映射)
         os_map = {
             "Windows": "win",
             "Mac OS X": "mac",
             "Android": "android",
-            "iOS": "ios",
-            "Linux": "linux",
+            "iOS": "mac",      # iOS 浏览器与 macOS 同引擎/UA，映射为 mac
+            "Linux": "mac",    # Octo 不支持 Linux，降级为 mac
         }
-        # 映射 country → screen / languages / timezone / geolocation 策略
-        country_strategy = connection_config.get("country_strategy", "ip")
+        os_value = os_map.get(os_type, "win")
 
-        fp = {
-            "os": os_map.get(os_type, "win"),
+        # 随机化参数
+        # Chrome 版本范围（最近两年的稳定版本）
+        chrome_versions = [
+            "131.0.0.0", "130.0.0.0", "129.0.0.0", "128.0.0.0",
+            "127.0.0.0", "126.0.0.0", "125.0.0.0", "124.0.0.0",
+        ]
+        # Windows 版本（Octo 支持的格式）
+        win_versions = ["10", "11"]
+        # macOS 版本（Octo 支持的格式：10_15_5）
+        mac_versions = [
+            "10_15_7", "10_15_6", "10_15_5", "10_15_4",
+            "10_14_6", "10_14_5", "10_14_4",
+            "10_13_6", "10_13_5",
+        ]
+        # 屏幕分辨率（Octo 支持的有效分辨率）
+        # Windows 常见分辨率
+        win_screens = [
+            "1920x1080", "1366x768", "1536x864",
+            "1440x900", "1280x720", "1600x900",
+        ]
+        # macOS 常见分辨率
+        mac_screens = [
+            "1440x900", "1512x982", "1680x1050",
+            "1920x1080", "2560x1440", "2880x1800",
+        ]
+        # CPU 核心数（合理的模拟值）
+        cpu_cores = [2, 4, 6, 8, 12, 16]
+        # 内存大小（GB）
+        ram_sizes = [4, 8, 16, 32]
+
+        chrome_version = random.choice(chrome_versions)
+
+        if os_value == "win":
+            os_version = random.choice(win_versions)
+            # Octo 的 os_arch 只支持 x86 或 arm，Windows 应该是 x86
+            os_arch = "x86"
+            user_agent = (
+                f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                f"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_version} "
+                f"Safari/537.36"
+            )
+            screen = random.choice(win_screens)
+            # Windows 系统内存通常更大
+            ram = random.choice([8, 16, 32])
+        else:  # mac
+            os_version = random.choice(mac_versions)
+            os_arch = random.choice(["x86", "arm"])
+            user_agent = (
+                f"Mozilla/5.0 (Macintosh; Intel Mac OS X {os_version}) "
+                f"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_version} "
+                f"Safari/537.36"
+            )
+            screen = random.choice(mac_screens)
+            # macOS 系统内存通常为 8/16/32GB
+            ram = random.choice([8, 16])
+
+        return {
+            "os": os_value,
+            "os_version": os_version,
+            "os_arch": os_arch,
+            "user_agent": user_agent,
+            "screen": screen,
+            "languages": {"type": "ip"},
+            "timezone": {"type": "ip"},
+            "geolocation": {"type": "ip"},
+            "webrtc": {"type": "ip"},
+            "cpu": random.choice(cpu_cores),
+            "ram": ram,
+            "noise": {
+                "webgl": random.choice([True, False]),
+                "canvas": random.choice([True, False]),
+                "audio": random.choice([True, False]),
+                "client_rects": random.choice([True, False]),
+            },
+            "dns": "1.1.1.1",
+            "media_devices": {
+                "video_in": random.choice([0, 1, 2]),
+                "audio_in": random.choice([0, 1]),
+                "audio_out": random.choice([1, 2]),
+            },
         }
-        # languages/时区/地理位置默认跟随 IP
-        fp["languages"] = {"type": country_strategy}
-        fp["timezone"] = {"type": country_strategy}
-        fp["geolocation"] = {"type": country_strategy}
-        fp["webrtc"] = {"type": country_strategy}
-        return fp
 
     def _build_octo_proxy(self, proxy_config: ProxyConfig) -> Optional[Dict[str, Any]]:
-        """把统一 ProxyConfig 映射为 Octo proxy 对象。"""
+        """
+        把统一 ProxyConfig 映射为 Octo proxy 对象。
+
+        兼容 host 字段包含完整 URL（含嵌入式凭据）的情况，
+        例如 host = "http://user:pass@host:port"。
+        """
         if not proxy_config.host:
             return None
-        return {
-            "type": proxy_config.protocol or "http",
-            "host": proxy_config.host,
-            "port": int(proxy_config.port) if proxy_config.port else 80,
-            "login": proxy_config.username,
-            "password": proxy_config.password,
+
+        # 如果 host 包含完整 URL（含嵌入式凭据），优先从 URL 中提取
+        # 否则用 proxy_config 中的分离字段
+        parsed = urlparse(proxy_config.host)
+
+        # 实际主机名：去掉 user:pass@ 前缀
+        actual_host = parsed.hostname or proxy_config.host
+        # 端口：URL 中的端口优先
+        actual_port = parsed.port or (int(proxy_config.port) if proxy_config.port else 80)
+        # 协议：URL scheme > proxy_config.protocol > 默认 http
+        actual_type = parsed.scheme or proxy_config.protocol or "http"
+        # 凭据：URL 嵌入式 > proxy_config 中的分离字段
+        raw_login = parsed.username or proxy_config.username or ""
+        actual_password = parsed.password or proxy_config.password or ""
+
+        # 对用户名应用 sid 随机化（同时处理 URL 嵌入式和分离字段两种情况）
+        actual_login = randomize_proxy_username(raw_login)
+
+        octo_proxy: Dict[str, Any] = {
+            "type": actual_type,
+            "host": actual_host,
+            "port": actual_port,
         }
+        if actual_login:
+            octo_proxy["login"] = actual_login
+        if actual_password:
+            octo_proxy["password"] = actual_password
+
+        return octo_proxy
 
     async def health_check(self, connection_config: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Octo 健康检查：尝试用 email + api_token 登录。
+        Octo 健康检查：直接调用 /api/profiles/active，无需认证。
 
-        连接配置需要包含：
+        连接配置只需包含：
         - api_url: Octo 桌面客户端本地地址（默认 http://localhost:58888）
-        - email: Octo 账号邮箱
-        - api_token: Octo API Token
         """
         api_url = (connection_config or {}).get("api_url") or "http://localhost:58888"
-        email = (connection_config or {}).get("email") or ""
-        api_token = (connection_config or {}).get("api_token") or ""
 
         if not api_url:
             return {
@@ -486,16 +629,11 @@ class OctoOneTimeProvider:
                 "provider": self.provider,
                 "message": "请先填写 Octo 本地服务地址（默认 http://localhost:58888）",
             }
-        if not email or not api_token:
-            return {
-                "ok": False,
-                "provider": self.provider,
-                "message": "请先填写 Octo 账号邮箱和 API Token",
-            }
 
         client = OctoClient(base_url=api_url)
         try:
-            result = await client.login(email=email, api_token=api_token)
+            # 直接调用 /api/profiles/active，若能响应则说明客户端运行正常
+            result = await client._request("GET", "/api/profiles/active")
             http_code = result.get("_http_code", -1)
             await client.close()
             if http_code == 200:
@@ -509,7 +647,7 @@ class OctoOneTimeProvider:
                 return {
                     "ok": False,
                     "provider": self.provider,
-                    "message": f"Octo 登录失败：{msg}",
+                    "message": f"Octo 响应异常：{msg}",
                 }
         except Exception as exc:
             await client.close()
@@ -534,8 +672,6 @@ class OctoOneTimeProvider:
         # 组装 fingerprint
         fingerprint = self._build_octo_fingerprint(
             os_type=request.os_type,
-            country=request.country,
-            connection_config=connection_config,
         )
 
         # 组装 profile_data
@@ -546,17 +682,21 @@ class OctoOneTimeProvider:
         if octo_proxy:
             profile_data["proxy"] = octo_proxy
 
-        # 启动页（可选）
-        if request.task_url:
-            profile_data["start_pages"] = [request.task_url]
+        # 启动页：使用 Octo 的 start_pages 参数直接打开配置的启动页
+        # 这样可以避免默认打开空白页后再通过 CDP 打开页面
+        config_start_page = defaults.get("start_page", "")
+        if config_start_page:
+            profile_data["start_pages"] = [config_start_page]
 
         # 启动参数
         headless = defaults.get("headless", False)
         debug_port = defaults.get("debug_port", True)
         timeout = int(defaults.get("timeout", 60))
+        http_timeout = int(connection_config.get("launch_timeout", 60))
 
-        client = OctoClient(base_url=api_url)
+        client = OctoClient(base_url=api_url, timeout=http_timeout)
         try:
+            logger.info(f"[OctoOneTimeProvider] launch profile_data: {json.dumps(profile_data, ensure_ascii=False)}")
             raw = await client.one_time_start(
                 profile_data=profile_data,
                 headless=headless,
@@ -566,6 +706,13 @@ class OctoOneTimeProvider:
             await client.close()
 
             http_code = raw.get("_http_code", -1)
+            logger.info(
+                f"[OctoOneTimeProvider] launch raw response | "
+                f"browser_id={request.browser_id} http_code={http_code} "
+                f"uuid={raw.get('uuid')} ws_endpoint={raw.get('ws_endpoint')} "
+                f"debug_port={raw.get('debug_port')} state={raw.get('state')}"
+            )
+
             if http_code != 200:
                 error_msg = raw.get("error") or raw.get("msg") or f"HTTP {http_code}"
                 return LaunchResult(
@@ -585,6 +732,73 @@ class OctoOneTimeProvider:
             debug_port_val = str(raw.get("debug_port", ""))
             state = raw.get("state", "")
 
+            # 兜底：Octo 有时不在响应里返回 ws_endpoint，改从 active 列表轮询
+            if not ws_endpoint and uuid:
+                logger.warning(
+                    f"[OctoOneTimeProvider] ws_endpoint 为空，轮询 /api/profiles/active 获取 | uuid={uuid}"
+                )
+                active_client = OctoClient(base_url=api_url, timeout=http_timeout)
+                for attempt in range(8):
+                    await asyncio.sleep(1.5)
+                    active_raw = await active_client.active()
+                    await active_client.close()
+                    http_code_active = active_raw.get("_http_code", -1)
+                    if http_code_active == 200:
+                        profiles = active_raw.get("data") or []
+                        if isinstance(profiles, list):
+                            for profile in profiles:
+                                if profile.get("uuid") == uuid:
+                                    ws_endpoint = profile.get("ws_endpoint", "")
+                                    debug_port_val = str(profile.get("debug_port", ""))
+                                    logger.info(
+                                        f"[OctoOneTimeProvider] 轮询成功 uuid={uuid} "
+                                        f"ws_endpoint={ws_endpoint} debug_port={debug_port_val}"
+                                    )
+                                    break
+                            if ws_endpoint:
+                                break
+                    elif http_code_active != 200:
+                        logger.warning(
+                            f"[OctoOneTimeProvider] 轮询失败 http_code={http_code_active} "
+                            f"attempt={attempt + 1}/8"
+                        )
+                if not ws_endpoint:
+                    logger.error(
+                        f"[OctoOneTimeProvider] 轮询8次仍未获取到 ws_endpoint | uuid={uuid}"
+                    )
+
+            # 启动成功后，通过 CDP 打开任务链接（如果有的话）
+            # 启动页已经通过 start_pages 参数打开，这里只打开任务链接
+            if ws_endpoint and request.task_url:
+                try:
+                    from core.adspower.manager import open_url_in_new_tab
+                    
+                    logger.info(
+                        f"[OctoOneTimeProvider] 准备通过 CDP 打开任务链接 | "
+                        f"browser_id={request.browser_id} ws_endpoint={ws_endpoint} "
+                        f"task_url={request.task_url}"
+                    )
+                    
+                    # 等待浏览器完全启动
+                    await asyncio.sleep(0.5)
+                    
+                    # 打开任务链接
+                    success = await open_url_in_new_tab(ws_endpoint, request.task_url, timeout=20.0)
+                    if success:
+                        logger.info(
+                            f"[OctoOneTimeProvider] 已通过 CDP 打开任务链接 | "
+                            f"browser_id={request.browser_id} url={request.task_url}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[OctoOneTimeProvider] CDP 打开任务链接失败 | "
+                            f"browser_id={request.browser_id} url={request.task_url}"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"[OctoOneTimeProvider] CDP 打开任务链接异常 | "
+                        f"browser_id={request.browser_id} error={e}"
+                    )
             return LaunchResult(
                 ok=True,
                 browser_id=request.browser_id,
@@ -600,13 +814,54 @@ class OctoOneTimeProvider:
                 provider_config_snapshot=connection_config,
             )
 
-        except Exception as exc:
+        except asyncio.TimeoutError:
             await client.close()
+            err_detail = f"启动超时（{timeout}s），Octo 客户端未在规定时间内响应。请检查：1) Octo 桌面客户端是否已启动；2) 本地 API 地址（{api_url}）是否正确；3) 网络连接是否正常。"
+            logger.error(
+                f"[OctoOneTimeProvider] launch TIMEOUT | browser_id={request.browser_id} "
+                f"timeout={timeout}s api_url={api_url}"
+            )
             return LaunchResult(
                 ok=False,
                 browser_id=request.browser_id,
                 status="error",
-                error_message=f"Octo 启动异常：{exc}",
+                error_message=err_detail,
+                provider=self.provider,
+                provider_response={"error": "timeout", "timeout": True, "detail": err_detail},
+                proxy_snapshot=request.proxy_config.to_dict(),
+                fingerprint_snapshot=fingerprint,
+                provider_config_snapshot=connection_config,
+            )
+        except aiohttp.ClientError as exc:
+            await client.close()
+            err_detail = f"无法连接到 Octo 本地服务（{api_url}）：{exc}。请确认 Octo 桌面客户端已启动。"
+            logger.error(
+                f"[OctoOneTimeProvider] launch CONNECTION ERROR | browser_id={request.browser_id} "
+                f"exc={exc} api_url={api_url}"
+            )
+            return LaunchResult(
+                ok=False,
+                browser_id=request.browser_id,
+                status="error",
+                error_message=err_detail,
+                provider=self.provider,
+                provider_response={"error": "connection_error", "exc": str(exc), "detail": err_detail},
+                proxy_snapshot=request.proxy_config.to_dict(),
+                fingerprint_snapshot=fingerprint,
+                provider_config_snapshot=connection_config,
+            )
+        except Exception as exc:
+            await client.close()
+            err_detail = f"Octo 启动异常：{exc}"
+            logger.error(
+                f"[OctoOneTimeProvider] launch EXCEPTION | browser_id={request.browser_id} "
+                f"exc={exc} api_url={api_url}"
+            )
+            return LaunchResult(
+                ok=False,
+                browser_id=request.browser_id,
+                status="error",
+                error_message=err_detail,
                 provider=self.provider,
                 provider_response={"exception": str(exc)},
                 proxy_snapshot=request.proxy_config.to_dict(),
@@ -619,6 +874,7 @@ class OctoOneTimeProvider:
         通过 Octo stop 接口关闭 one-time 会话。
 
         参数 profile_id 即 Octo 返回的 uuid。
+        placeholder 时（octo_one_time_N）从 provider_response 列兜底取真实 uuid。
         """
         if not profile_id:
             return True
@@ -626,19 +882,35 @@ class OctoOneTimeProvider:
             config = await get_active_browser_config()
             conn_cfg = config.get("connection_config") or {}
             api_url = (conn_cfg or {}).get("api_url") or "http://localhost:58888"
-            client = OctoClient(base_url=api_url)
-            try:
-                await client.login(
-                    email=conn_cfg.get("email") or "",
-                    api_token=conn_cfg.get("api_token") or "",
-                )
-            except Exception:
-                pass
-            raw = await client.stop(uuid=profile_id)
+            http_timeout = int((conn_cfg or {}).get("launch_timeout", 60))
+            stop_id = profile_id
+            # placeholder 兜底
+            if profile_id.startswith("octo_one_time_"):
+                stop_id = await self._resolve_real_uuid(profile_id, config.get("connection_config") or {})
+            client = OctoClient(base_url=api_url, timeout=http_timeout)
+            raw = await client.stop(uuid=stop_id)
             await client.close()
             return raw.get("_http_code") == 200
         except Exception:
             return False
+
+    async def _resolve_real_uuid(self, placeholder: str, connection_config: Dict[str, Any]) -> str:
+        """从 /api/profiles/active 列表中找匹配的 one-time profile 的真实 uuid。"""
+        api_url = (connection_config or {}).get("api_url") or "http://localhost:58888"
+        http_timeout = int((connection_config or {}).get("launch_timeout", 60))
+        client = OctoClient(base_url=api_url, timeout=http_timeout)
+        try:
+            raw = await client.active()
+            await client.close()
+            if raw.get("_http_code") == 200:
+                profiles = raw.get("data") or []
+                if isinstance(profiles, list):
+                    for p in profiles:
+                        if p.get("one_time") and placeholder.startswith("octo_one_time_"):
+                            return p.get("uuid", placeholder)
+            return placeholder
+        except Exception:
+            return placeholder
 
 
 # ── BrowserManager ────────────────────────────────────────────────────────────
@@ -649,6 +921,8 @@ class BrowserManager:
             "adspower": AdsPowerProvider(),
             "octo_one_time": OctoOneTimeProvider(),
         }
+        # 任务级桥接服务: browser_id -> TaskProxyBridge
+        self._task_bridges: Dict[int, Any] = {}
 
     def get_provider(self, provider: str):
         instance = self._providers.get(provider)
@@ -686,7 +960,7 @@ class BrowserManager:
                 proxy.protocol = row[0] or ""
                 proxy.host = row[1] or ""
                 proxy.port = str(row[2]) if row[2] else ""
-                proxy.username = row[3] or ""
+                proxy.username = randomize_proxy_username(row[3] or "")
                 proxy.password = row[4] or ""
                 proxy.adspower_proxy_id = row[5] or ""
         return proxy
@@ -753,13 +1027,82 @@ class BrowserManager:
 
         流程：
         1. 读取当前 active provider
-        2. 组装 LaunchRequest
-        3. 调用对应 provider.launch()
-        4. 更新 browsers 表快照字段
-        5. 返回 LaunchResult
+        2. 检查上游代理配置，如需桥接则修改代理配置
+        3. 组装 LaunchRequest
+        4. 调用对应 provider.launch()
+        5. 更新 browsers 表快照字段
+        6. 返回 LaunchResult
         """
         active_provider = await self.get_active_provider()
         provider_instance = self.get_provider(active_provider)
+
+        # ── 双层代理桥接逻辑 ──────────────────────────────────────────────────
+        # 获取系统级第一层代理配置
+        from core.proxy import get_first_layer_config
+        first_layer = await get_first_layer_config()
+        first_layer_enabled = first_layer.get("enabled", False)
+        first_layer_host = first_layer.get("host", "")
+        first_layer_port = first_layer.get("port", 0)
+
+        # 判断任务是否配置了代理
+        task_has_proxy = bool(proxy_config.host and proxy_config.port)
+
+        if task_has_proxy and first_layer_enabled and first_layer_host and first_layer_port:
+            # 场景1: 任务有代理 + 系统启用了上游代理 -> 双层代理桥接
+            logger.info(
+                "[BrowserManager] 双层代理桥接 | "
+                f"browser_id={browser_id} | "
+                f"第一层={first_layer_host}:{first_layer_port} | "
+                f"第二层={proxy_config.host}:{proxy_config.port}"
+            )
+
+            # 构建第二层代理配置
+            second_layer = {
+                "protocol": proxy_config.protocol or "socks5",
+                "host": proxy_config.host,
+                "port": int(proxy_config.port) if proxy_config.port else 0,
+                "username": proxy_config.username or None,
+                "password": proxy_config.password or None,
+            }
+            # 创建并启动任务级桥接服务
+            try:
+                from core.proxy import TaskProxyBridge
+                bridge = TaskProxyBridge(first_layer, second_layer)
+                bridge_port = await bridge.start()
+                self._task_bridges[browser_id] = bridge
+
+                # 修改浏览器代理配置为桥接服务地址
+                proxy_config = ProxyConfig(
+                    proxy_id=proxy_config.proxy_id,
+                    protocol="http",
+                    host="127.0.0.1",
+                    port=str(bridge_port),
+                    username="",
+                    password="",
+                    adspower_proxy_id=proxy_config.adspower_proxy_id,
+                )
+                logger.info(
+                    f"[BrowserManager] 桥接服务已启动 | "
+                    f"browser_id={browser_id} port={bridge_port}"
+                )
+            except Exception as e:
+                logger.error(
+                    f"[BrowserManager] 桥接服务启动失败 | "
+                    f"browser_id={browser_id} error={e}"
+                )
+                # 桥接失败则回退到直接使用任务代理
+        elif task_has_proxy:
+            # 场景2: 任务有代理但系统未启用上游代理 -> 直接使用任务代理
+            logger.info(
+                "[BrowserManager] 单层代理模式 | "
+                f"browser_id={browser_id} proxy={proxy_config.host}:{proxy_config.port}"
+            )
+        else:
+            # 场景3: 任务无代理 -> 直接访问
+            logger.info(
+                "[BrowserManager] 无代理模式 | "
+                f"browser_id={browser_id}"
+            )
 
         logger.info(
             "[BrowserManager] launch_for_task | "
@@ -799,13 +1142,18 @@ class BrowserManager:
 
         # 写入快照字段到 DB
         conn = await aiosqlite.connect(db_path)
+        await conn.execute("PRAGMA journal_mode=WAL")
+        await conn.execute("PRAGMA busy_timeout=10000")
         try:
             await asyncio.sleep(0)  # 让出控制权
+            # Octo：provider 返回的 uuid 覆盖 placeholder profile_uuid（如 octo_one_time_1）
+            final_profile_id = result.profile_id or profile_id
             await conn.execute(
                 """
                 UPDATE browsers SET
                     status = ?,
                     ws_endpoint = ?,
+                    profile_uuid = ?,
                     provider = ?,
                     proxy_snapshot = ?,
                     fingerprint_snapshot = ?,
@@ -815,6 +1163,7 @@ class BrowserManager:
                 (
                     result.status,
                     result.ws_endpoint,
+                    final_profile_id,
                     result.provider,
                     json.dumps(result.proxy_snapshot, ensure_ascii=False),
                     json.dumps(result.fingerprint_snapshot, ensure_ascii=False),
@@ -827,6 +1176,38 @@ class BrowserManager:
             await conn.close()
 
         return result
+
+    async def stop_browser(
+        self, browser_id: int, profile_id: str, provider: str
+    ) -> bool:
+        """统一关闭浏览器入口：先停止桥接服务，再关闭浏览器窗口。
+
+        适配 AdsPower 和 Octo 两种 provider。
+        """
+        # 1. 停止该任务对应的桥接服务
+        bridge = self._task_bridges.pop(browser_id, None)
+        if bridge:
+            try:
+                await bridge.stop()
+                logger.info(
+                    f"[BrowserManager] 桥接服务已停止 | browser_id={browser_id}"
+                )
+            except Exception as e:
+                logger.error(
+                    f"[BrowserManager] 桥接服务停止失败 | "
+                    f"browser_id={browser_id} error={e}"
+                )
+
+        # 2. 调用 provider 关闭浏览器
+        try:
+            provider_instance = self.get_provider(provider)
+            return await provider_instance.stop(browser_id, profile_id)
+        except Exception as e:
+            logger.error(
+                f"[BrowserManager] 关闭浏览器失败 | "
+                f"browser_id={browser_id} provider={provider} error={e}"
+            )
+            return False
 
 
 browser_manager = BrowserManager()

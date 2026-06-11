@@ -5,7 +5,6 @@
 提供截图 + VLM 识别 + LLM 答案生成 + 可选自动化执行。
 """
 import asyncio
-import logging
 from datetime import datetime
 from typing import Optional
 
@@ -13,6 +12,7 @@ import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from loguru import logger
 from core.database import get_db
 from core.engine.answer_generator import AnswerGenerator
 from core.engine.automation_controller import AutomationConfig, AutomationController
@@ -22,7 +22,6 @@ from core.engine.database_migration import get_history_answers, get_persona
 from core.engine.screenshot_processor import capture_and_process_screenshot
 from core.engine.vision_analyzer import VisionAnalyzer
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/vision", tags=["vision"])
 
 

@@ -320,33 +320,49 @@ function startPythonBackend() {
       return;
     }
   } else if (process.platform === 'win32') {
-    const PATH = process.env.PATH || '';
-    const searchPaths = [
-      path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python'),
-      'C:\\Python*',
-      'C:\\Program Files\\Python*',
-      'C:\\Program Files (x86)\\Python*',
-      path.join(process.env.APPDATA || '', 'Python'),
-    ];
-    const extraPaths = PATH.split(';').filter(p => p);
-
-    const pythonExe = findPythonExecutable(extraPaths, searchPaths);
-    if (!pythonExe) {
-      log.error('未找到 python.exe，请确保 Python 已安装并加入 PATH');
-      return;
+    // 优先使用项目 .venv（包含所有依赖，包括新增的 aiohttp）
+    const projectRoot = path.join(__dirname, '..');
+    const venvPython = path.join(projectRoot, '.venv', 'Scripts', 'python.exe');
+    if (fs.existsSync(venvPython)) {
+      pythonProcess = spawn(venvPython, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: projectRoot,
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
+        },
+        shell: false
+      });
+    } else {
+      // .venv 不存在时回退到系统 Python
+      const PATH = process.env.PATH || '';
+      const searchPaths = [
+        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python'),
+        'C:\\Python*',
+        'C:\\Program Files\\Python*',
+        'C:\\Program Files (x86)\\Python*',
+        path.join(process.env.APPDATA || '', 'Python'),
+      ];
+      const extraPaths = PATH.split(';').filter(p => p);
+      const pythonExe = findPythonExecutable(extraPaths, searchPaths);
+      if (!pythonExe) {
+        log.error('未找到 python.exe，请确保 Python 已安装并加入 PATH');
+        return;
+      }
+      pythonProcess = spawn(pythonExe, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: path.join(__dirname, '..'),
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1'
+        },
+        shell: false
+      });
     }
-
-    pythonProcess = spawn(pythonExe, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      cwd: path.join(__dirname, '..'),
-      env: {
-        ...process.env,
-        PYTHONUNBUFFERED: '1',
-        PYTHONIOENCODING: 'utf-8',
-        PYTHONUTF8: '1'
-      },
-      shell: false
-    });
   } else {
     // Unix/Mac
     pythonProcess = spawn('python3', ['-u', PYTHON_SCRIPT], {

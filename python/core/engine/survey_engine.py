@@ -6,7 +6,6 @@
 主循环：页面稳定性检测 → 截图 → VLM识别 → 坐标转换/修正 → LLM答案生成 → 自动化执行 → 验证推进
 """
 import asyncio
-import logging
 import re
 import threading
 import uuid
@@ -415,7 +414,8 @@ class SurveyEngine:
         # 同步到 DB（automation_status 由 WindowManager 在状态变更时更新）
         try:
             db_path = _resolve_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = sqlite3.connect(db_path, timeout=10)
+            conn.execute("PRAGMA busy_timeout=10000")
             try:
                 conn.execute(
                     "UPDATE browsers SET current_state=?, human_intervention_count=? WHERE id=?",
@@ -484,7 +484,8 @@ class SurveyEngineThread(threading.Thread):
         from core.engine.window_manager import _resolve_db_path
         try:
             db_path = _resolve_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = sqlite3.connect(db_path, timeout=10)
+            conn.execute("PRAGMA busy_timeout=10000")
             try:
                 conn.execute(
                     "UPDATE browsers SET automation_status=?, current_state=? WHERE id=?",

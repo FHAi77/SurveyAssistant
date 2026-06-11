@@ -7,17 +7,10 @@
 - 支持单选/多选/批量输入/矩阵等题型
 """
 import json
-import logging
 from typing import Any, Dict, List, Optional
-
 from loguru import logger
 
 from core.config import settings
-from core.engine.prompt_manager import render_prompt
-
-logger = logging.getLogger(__name__)
-
-# OpenAI 兼容模型列表
 _OPENAI_COMPAT_MODELS = frozenset({
     "qwen3.5-flash", "qwen3.5-plus", "qwen3.6-plus",
     "qwen3-max", "qwq-plus", "deepseek-v3.2", "deepseek-chat",

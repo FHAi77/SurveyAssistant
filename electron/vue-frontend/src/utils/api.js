@@ -99,6 +99,13 @@ export async function getAutomationStatus(taskId, browserId) {
   return request('GET', `/automation/status?${params.toString()}`, null)
 }
 
+export async function setBrowserAutomationEnabled(browserIds, enabled) {
+  return request('PATCH', `/browsers/batch-automation-enabled`, {
+    browser_ids: browserIds,
+    enabled,
+  })
+}
+
 export async function analyzeVision(taskId, browserId, options = {}) {
   return request('POST', '/vision/analyze', {
     task_id: taskId,
@@ -221,18 +228,18 @@ export async function getLogs(params = {}) {
 
 export function getStatusText(status) {
   const map = {
-    pending: 'pending', running: 'running', completed: 'completed',
-    failed: 'failed', cancelled: 'cancelled', idle: 'idle',
-    paused: 'paused', waiting_human: 'waiting_human',
+    pending: '待执行', running: '运行中', completed: '已完成',
+    failed: '失败', cancelled: '已取消', idle: '空闲',
+    paused: '已暂停', waiting_human: '人工介入', waiting: '等待中',
   }
-  return status
+  return map[status] || status || status
 }
 
 export function getStatusType(status) {
   const map = {
     pending: 'info', running: 'success', completed: 'success',
     failed: 'danger', cancelled: 'warning', idle: 'info',
-    paused: 'warning', waiting_human: 'danger',
+    paused: 'warning', waiting_human: 'danger', waiting: 'info',
   }
   return map[status] || 'info'
 }
@@ -255,7 +262,39 @@ export function getAutomationStatusType(status) {
 
 export function formatDateTime(str) {
   if (!str) return '-'
-  return new Date(str).toLocaleString('zh-CN')
+  let date
+  // 处理多种日期格式
+  if (typeof str === 'string') {
+    // 如果是 "YYYY-MM-DD HH:mm:ss" 格式（无时区），直接作为北京时间处理
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)) {
+      const [datePart, timePart] = str.split(' ')
+      const [y, m, d] = datePart.split('-')
+      const [hh, mm, ss] = timePart.split(':')
+      // 直接构造为本地时间（北京时间为本地时间）
+      date = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss))
+    } else {
+      // ISO 格式或其他格式
+      date = new Date(str)
+    }
+  } else {
+    date = new Date(str)
+  }
+  if (isNaN(date.getTime())) return str
+  // 使用 Intl.DateTimeFormat 获取北京时间
+  const beijingFormatter = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
+  // 格式化并调整为 YYYY-MM-DD HH:mm:ss 格式
+  const parts = beijingFormatter.formatToParts(date)
+  const get = (type) => parts.find(p => p.type === type)?.value || ''
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`
 }
 
 export function maskProxyUrl(url) {

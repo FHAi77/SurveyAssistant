@@ -8,7 +8,6 @@ Survey Assistant - AI 问卷调查自动化平台
 FastAPI 主程序入口
 """
 import asyncio
-import logging
 import os
 import signal
 import subprocess
@@ -52,12 +51,9 @@ from core.adspower.manager import adspower_manager
 from core.license import license_client
 from api import tasks, browsers, settings as settings_api, license_api, proxies, logs, personas
 from api import automation, vision, human
-from core.log_handler import setup_logging
+from core.log_handler import logger, setup_logging
 
-# 配置日志系统（文件存储，每天一个文件）
 setup_logging()
-
-logger = logging.getLogger(__name__)
 
 # 支持的国家列表
 SUPPORTED_COUNTRIES = [
@@ -143,20 +139,19 @@ app = FastAPI(
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """全局异常处理器 - 记录完整错误信息"""
-    import traceback
     error_type = type(exc).__name__
     error_msg = str(exc)
-    error_tb = traceback.format_exc()
+    # 使用 logger.exception 自动附加完整 traceback
+    logger.exception(f"API 异常 [{error_type}] {request.method} {request.url.path} | {error_msg}")
 
-    logger.error(f"API 异常 [{error_type}]: {error_msg}\n{error_tb}")
-
+    import traceback
     return JSONResponse(
         status_code=500,
         content={
             "success": False,
             "error": error_type,
             "detail": error_msg,
-            "traceback": error_tb
+            "traceback": traceback.format_exc()
         }
     )
 
@@ -164,12 +159,11 @@ async def global_exception_handler(request: Request, exc: Exception):
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """请求验证异常处理器"""
-    import traceback
     errors = exc.errors()
     error_msg = "; ".join([f"{e['loc']}: {e['msg']}" for e in errors])
+    logger.warning(f"验证异常 {request.method} {request.url.path} | {error_msg}")
 
-    logger.error(f"验证异常: {error_msg}\n{traceback.format_exc()}")
-
+    import traceback
     return JSONResponse(
         status_code=422,
         content={

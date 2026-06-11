@@ -29,7 +29,7 @@
               <el-tag :type="getStatusType(row.status)">{{ getStatusText(row.status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="proxy_name" label="代理" min-width="150">
+          <el-table-column prop="proxy_name" label="代理" min-width="100">
             <template #default="{ row }">{{ row.proxy_name || '-' }}</template>
           </el-table-column>
           <el-table-column prop="running_windows" label="运行中" width="80">
@@ -38,10 +38,10 @@
           <el-table-column prop="created_at" label="创建时间" width="180">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="280" fixed="right">
+          <el-table-column label="操作" width="330" fixed="right">
             <template #default="{ row }">
               <el-button size="small" @click="goDetail(row)">详情</el-button>
-              <el-button size="small" type="primary" @click="handleStart(row)" :disabled="!licenseInfo.is_activated">启动</el-button>
+              <el-button size="small" type="primary" @click="handleStart(row)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">启动</el-button>
               <el-button v-if="row.running_windows > 0" size="small" type="danger" @click="handleStop(row)">停止</el-button>
               <el-button size="small" @click="handleEdit(row)">修改</el-button>
               <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
@@ -62,7 +62,7 @@
         </el-button>
         <span class="detail-title">{{ currentTask.name }}</span>
         <div class="detail-actions">
-          <el-button type="primary" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated">启动</el-button>
+          <el-button type="primary" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">启动</el-button>
           <el-button
             v-if="currentTask.running_windows > 0"
             type="warning"
@@ -93,7 +93,9 @@
           </el-descriptions-item>
           <el-descriptions-item label="运行中窗口">{{ currentTask.running_windows || 0 }} / {{ currentTask.total_windows || 0 }}</el-descriptions-item>
           <el-descriptions-item label="问卷链接" :span="3">
-            <el-link :href="currentTask.url" target="_blank" type="primary">{{ currentTask.url }}</el-link>
+            <div class="url-link-wrapper">
+              <el-link :href="currentTask.url" target="_blank" type="primary">{{ currentTask.url }}</el-link>
+            </div>
           </el-descriptions-item>
           <el-descriptions-item label="代理配置" :span="2">{{ currentTask.proxy_name || '不使用代理' }}</el-descriptions-item>
           <el-descriptions-item label="OS 类型">{{ currentTask.os_type || '默认（Windows）' }}</el-descriptions-item>
@@ -102,11 +104,6 @@
             <span class="task-prompt-text">{{ currentTask.task_prompt || '（未设置）' }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="自停关键词">{{ currentTask.auto_stop_keywords || '（未设置）' }}</el-descriptions-item>
-          <el-descriptions-item label="启用自动化">
-            <el-tag :type="currentTask.enable_automation !== 0 ? 'success' : 'info'" size="small">
-              {{ currentTask.enable_automation !== 0 ? '是' : '否' }}
-            </el-tag>
-          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 
@@ -119,6 +116,12 @@
               <el-button size="small" @click="refreshBrowsers" :loading="loadingBrowsers">
                 <el-icon><Refresh /></el-icon>刷新
               </el-button>
+              <el-button size="small" @click="handleBatchEnableAutomation(true)" :disabled="!selectedBrowsers.length">
+                全部启用自动
+              </el-button>
+              <el-button size="small" @click="handleBatchEnableAutomation(false)" :disabled="!selectedBrowsers.length">
+                全部禁用自动
+              </el-button>
               <el-button size="small" type="danger" plain :loading="deletingAll" @click="handleDeleteAllBrowsers">
                 删除所有记录
               </el-button>
@@ -126,14 +129,10 @@
           </div>
         </template>
 
-        <el-table :data="currentTask.browsers || []" v-loading="loadingBrowsers" stripe row-key="id">
+        <el-table :data="currentTask.browsers || []" v-loading="loadingBrowsers" stripe row-key="id" @selection-change="onBrowserSelectionChange">
+          <el-table-column type="selection" width="45" />
           <el-table-column prop="id" label="ID" width="80" />
-          <el-table-column prop="adspower_profile_id" :label="profileIdColumnLabel" min-width="140" show-overflow-tooltip>
-            <template #default="{ row }">
-              <span v-if="activeBrowser.provider === 'octo_one_time'">一次性会话</span>
-              <span v-else>{{ row.adspower_profile_id }}</span>
-            </template>
-          </el-table-column>
+          <el-table-column prop="adspower_profile_id" label="Profile ID" min-width="160" show-overflow-tooltip />
           <el-table-column prop="status" label="窗口状态" width="100">
             <template #default="{ row }">
               <el-tag :type="row.status === 'running' ? 'success' : 'info'" size="small">
@@ -146,6 +145,19 @@
               <el-tag :type="getAutomationStatusType(row.automation_status)" size="small">
                 {{ getAutomationStatusText(row.automation_status || 'idle') }}
               </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="自动开关" width="90" align="center">
+            <template #header>
+              <span>自动开关</span>
+            </template>
+            <template #default="{ row }">
+              <el-switch
+                :model-value="row.automation_enabled !== 0"
+                size="small"
+                :disabled="row.automation_status === 'running' || row.automation_status === 'paused'"
+                @change="(val) => handleToggleAutomation(row, val)"
+              />
             </template>
           </el-table-column>
           <el-table-column prop="current_state" label="当前状态" width="120">
@@ -164,10 +176,11 @@
           <el-table-column prop="closed_at" label="关闭时间" width="180">
             <template #default="{ row }">{{ row.closed_at ? formatDateTime(row.closed_at) : '-' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="280" fixed="right">
+          <el-table-column label="操作" width="330" fixed="right">
             <template #default="{ row }">
               <template v-if="row.status === 'running'">
                 <el-button size="small" @click="handleVisionAnalyze(row)">分析</el-button>
+                <el-button size="small" @click="viewAutomationLog(row)">日志</el-button>
                 <el-button
                   v-if="row.automation_status === 'idle' || !row.automation_status"
                   size="small"
@@ -194,7 +207,10 @@
                 </el-button>
                 <el-button size="small" type="danger" @click="handleCloseBrowser(row.id)">关闭</el-button>
               </template>
-              <el-button v-else size="small" type="danger" plain @click="handleDeleteBrowser(row.id)">删除</el-button>
+              <template v-else>
+                <el-button size="small" @click="viewAutomationLog(row)">日志</el-button>
+                <el-button size="small" type="danger" plain @click="handleDeleteBrowser(row.id)">删除</el-button>
+              </template>
             </template>
           </el-table-column>
         </el-table>
@@ -229,11 +245,7 @@
         </el-form-item>
         <el-form-item label="OS 类型">
           <el-select v-model="createForm.os_type" placeholder="默认桌面系统（Windows）" clearable style="width: 100%">
-            <el-option label="Windows" value="Windows" />
-            <el-option label="Mac OS X" value="Mac OS X" />
-            <el-option label="Android" value="Android" />
-            <el-option label="iOS" value="iOS" />
-            <el-option label="Linux" value="Linux" />
+            <el-option v-for="opt in osOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
         </el-form-item>
@@ -252,10 +264,6 @@
             placeholder="感谢|完成|已提交（用|分隔）"
           />
           <div class="form-hint">检测到这些关键词时自动停止自动化答题</div>
-        </el-form-item>
-        <el-form-item label="启用自动化">
-          <el-switch v-model="createForm.enable_automation" />
-          <span class="form-hint-inline">关闭后仅保留浏览器管理，不执行自动答题</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -282,11 +290,7 @@
         </el-form-item>
         <el-form-item label="OS 类型">
           <el-select v-model="startForm.os_type" placeholder="默认桌面系统（Windows）" clearable style="width: 100%">
-            <el-option label="Windows" value="Windows" />
-            <el-option label="Mac OS X" value="Mac OS X" />
-            <el-option label="Android" value="Android" />
-            <el-option label="iOS" value="iOS" />
-            <el-option label="Linux" value="Linux" />
+            <el-option v-for="opt in osOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
         </el-form-item>
@@ -322,11 +326,7 @@
         </el-form-item>
         <el-form-item label="OS 类型">
           <el-select v-model="editForm.os_type" placeholder="默认桌面系统（Windows）" clearable style="width: 100%">
-            <el-option label="Windows" value="Windows" />
-            <el-option label="Mac OS X" value="Mac OS X" />
-            <el-option label="Android" value="Android" />
-            <el-option label="iOS" value="iOS" />
-            <el-option label="Linux" value="Linux" />
+            <el-option v-for="opt in osOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
         </el-form-item>
@@ -340,9 +340,6 @@
         </el-form-item>
         <el-form-item label="自停关键词">
           <el-input v-model="editForm.auto_stop_keywords" placeholder="感谢|完成|已提交" />
-        </el-form-item>
-        <el-form-item label="启用自动化">
-          <el-switch v-model="editForm.enable_automation" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -359,6 +356,65 @@
       @skip="onHumanSkip"
       @abort="onHumanAbort"
     />
+
+    <!-- ========== 自动化日志抽屉 ========== -->
+    <el-drawer v-model="showLogDrawer" title="窗口自动化日志" size="70%" direction="rtl">
+      <div v-if="currentBrowserLog" class="log-summary">
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="窗口 ID">{{ currentBrowserLog.id }}</el-descriptions-item>
+          <el-descriptions-item label="Profile ID">{{ currentBrowserLog.adspower_profile_id || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="getAutomationStatusType(currentBrowserLog.automation_status || 'idle')" size="small">
+              {{ getAutomationStatusText(currentBrowserLog.automation_status || 'idle') }}
+            </el-tag>
+          </el-descriptions-item>
+        </el-descriptions>
+      </div>
+
+      <el-timeline v-if="logSteps.length > 0" class="steps-timeline">
+        <el-timeline-item
+          v-for="(step, i) in logSteps"
+          :key="i"
+          :type="stepIconType(step.state)"
+          :hollow="step.state === 'waiting'"
+        >
+          <div class="step-item">
+            <div class="step-header">
+              <span class="step-index">#{{ step.step_index }}</span>
+              <el-tag size="small" :type="stepStateType(step.state)">{{ step.state }}</el-tag>
+              <span class="step-time">{{ formatDateTime(step.created_at) }}</span>
+            </div>
+
+            <div v-if="step.image_path" class="step-screenshot">
+              <el-image
+                v-if="isSafeImageUrl(step.image_path)"
+                :src="step.image_path"
+                fit="contain"
+                :preview-src-list="[step.image_path]"
+                class="step-image"
+                @error="() => {}"
+              />
+            </div>
+
+            <div v-if="step.llm_json" class="step-detail">
+              <p class="step-detail-label">LLM 输出：</p>
+              <pre class="step-json">{{ formatJson(step.llm_json) }}</pre>
+            </div>
+
+            <div v-if="step.actions_json" class="step-detail">
+              <p class="step-detail-label">执行动作：</p>
+              <pre class="step-json">{{ formatJson(step.actions_json) }}</pre>
+            </div>
+
+            <div v-if="step.result_json" class="step-detail">
+              <p class="step-detail-label">执行结果：</p>
+              <pre class="step-json">{{ formatJson(step.result_json) }}</pre>
+            </div>
+          </div>
+        </el-timeline-item>
+      </el-timeline>
+      <el-empty v-else description="暂无自动化日志记录" />
+    </el-drawer>
   </div>
 </template>
 
@@ -380,8 +436,11 @@ import {
   getAutomationStatus,
   analyzeVision,
   humanCallback,
+  setBrowserAutomationEnabled,
 } from '../utils/api.js'
 import HumanIntervention from './HumanIntervention.vue'
+
+const emit = defineEmits(['navigate', 'automation-change'])
 
 const tasks = ref([])
 const proxies = ref([])
@@ -389,18 +448,37 @@ const loading = ref(false)
 const submitting = ref(false)
 const closingAll = ref(false)
 
+// 日志相关变量
+const showLogDrawer = ref(false)
+const currentBrowserLog = ref(null)
+const logSteps = ref([])
+
 const currentTask = ref(null)
 const isDetailPage = ref(false)
 const activeBrowser = ref({ provider: 'adspower' })
 const activeBrowserLabel = computed(() => {
   const provider = activeBrowser.value?.provider
-  if (provider === 'octo_one_time') return 'Octo（一次性）'
+  if (provider === 'octo_one_time') return 'Octo Browser'
   return 'AdsPower'
 })
 const isOctoMode = computed(() => activeBrowser.value?.provider === 'octo_one_time')
-const profileIdColumnLabel = computed(() => isOctoMode.value ? '会话类型' : 'Profile ID')
 
-const licenseInfo = ref({ is_activated: false, is_trial: false, days_remaining: 0 })
+const octoSupportedOs = [
+  { label: 'Windows', value: 'Windows' },
+  { label: 'Mac OS X', value: 'Mac OS X' },
+  { label: 'Android', value: 'Android' },
+  { label: 'iOS（映射为 mac）', value: 'iOS' },
+]
+const allOsOptions = [
+  { label: 'Windows', value: 'Windows' },
+  { label: 'Mac OS X', value: 'Mac OS X' },
+  { label: 'Android', value: 'Android' },
+  { label: 'iOS', value: 'iOS' },
+  { label: 'Linux', value: 'Linux' },
+]
+const osOptions = computed(() => isOctoMode.value ? octoSupportedOs : allOsOptions)
+
+const licenseInfo = ref({ is_activated: false, is_trial: false, days_remaining: 0, is_expired: true })
 
 const showCreateDialog = ref(false)
 const showStartDialog = ref(false)
@@ -409,9 +487,11 @@ const showEditDialog = ref(false)
 const createFormRef = ref(null)
 const editFormRef = ref(null)
 
-const createForm = ref({ name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '', enable_automation: true })
+const createForm = ref({ name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '' })
 const startForm = ref({ count: 1, os_type: '' })
-const editForm = ref({ id: null, name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '', enable_automation: true })
+const editForm = ref({ id: null, name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '' })
+
+const selectedBrowsers = ref([])
 
 const formRules = {
   name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
@@ -462,7 +542,7 @@ const loadProxies = async () => {
 }
 
 const openCreateDialog = async () => {
-  if (!licenseInfo.value.is_activated) {
+  if (!licenseInfo.value.is_activated || licenseInfo.value.is_expired) {
     ElMessage.warning('需要有效授权才能创建任务，请先购买授权')
     return
   }
@@ -470,7 +550,7 @@ const openCreateDialog = async () => {
     await loadActiveBrowser()
   }
   await loadProxies()
-  createForm.value = { name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '', enable_automation: true }
+  createForm.value = { name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '' }
   showCreateDialog.value = true
 }
 
@@ -486,7 +566,6 @@ const submitCreate = async () => {
       os_type: createForm.value.os_type || '',
       task_prompt: createForm.value.task_prompt || '',
       auto_stop_keywords: createForm.value.auto_stop_keywords || '',
-      enable_automation: createForm.value.enable_automation ? 1 : 0,
     }
     await api('/tasks', { method: 'POST', _body: data })
     ElMessage.success('任务创建成功')
@@ -505,7 +584,7 @@ const submitCreate = async () => {
 }
 
 const handleStart = (task) => {
-  if (!licenseInfo.value.is_activated) {
+  if (!licenseInfo.value.is_activated || licenseInfo.value.is_expired) {
     ElMessage.warning('需要有效授权才能启动任务，请先购买授权')
     return
   }
@@ -530,7 +609,12 @@ const submitStart = async () => {
       ...(r.failed_new_from_limit || []),
     ]
 
-    if (allFailures.length > 0) {
+    const successCount = (r.reused?.length || 0) + 
+                         (r.created?.length || 0) + 
+                         (r.reused_from_limit?.length || 0)
+
+    if (allFailures.length > 0 && successCount === 0) {
+      // 全部失败
       const lines = allFailures.map(f => {
         const id = f.browser_id || f.index || f.profile_id || '?'
         return `窗口 ${id}: ${f.reason}`
@@ -540,19 +624,39 @@ const submitStart = async () => {
         duration: 0,
         showClose: true,
       })
-    } else {
+    } else if (allFailures.length > 0 && successCount > 0) {
+      // 部分成功
+      const lines = allFailures.map(f => {
+        const id = f.browser_id || f.index || f.profile_id || '?'
+        return `窗口 ${id}: ${f.reason}`
+      })
+      ElMessage.warning({
+        message: `成功启动 ${successCount} 个窗口，失败 ${allFailures.length} 个：\n${lines.join('\n')}`,
+        duration: 0,
+        showClose: true,
+      })
+    } else if (successCount > 0) {
+      // 全部成功
       const parts = [
         r.reused?.length ? `复用 ${r.reused.length} 个窗口` : '',
         r.created?.length ? `新建 ${r.created.length} 个窗口` : '',
         r.reused_from_limit?.length ? `复用已有 Profile ${r.reused_from_limit.length} 个窗口` : '',
       ].filter(Boolean)
       ElMessage.success(parts.join('；') || '操作完成')
+    } else {
+      // 没有成功也没有失败（异常情况）
+      ElMessage.warning('启动操作完成，但未创建任何窗口')
     }
 
     showStartDialog.value = false
     loadTasks()
     if (isDetailPage.value) {
       refreshBrowsers()
+      // 如果有成功启动的窗口，重新开始轮询
+      if (successCount > 0) {
+        startStatusPoll()
+        emit('automation-change', true) // 通知 App 开始全局轮询
+      }
     }
   } catch (error) {
     const errDetail = error.data?.detail || error.data?.error || error.message
@@ -602,6 +706,8 @@ const handleStop = async (task) => {
     if (isDetailPage.value) {
       refreshBrowsers()
     }
+    // 通知 App 停止全局轮询（所有窗口都已停止）
+    emit('automation-change', false)
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error('停止任务失败: ' + error.message)
@@ -620,7 +726,6 @@ const handleEdit = async (task) => {
     os_type: task.os_type || '',
     task_prompt: task.task_prompt || '',
     auto_stop_keywords: task.auto_stop_keywords || '',
-    enable_automation: task.enable_automation !== 0,
   }
   showEditDialog.value = true
 }
@@ -637,7 +742,6 @@ const submitEdit = async () => {
       os_type: editForm.value.os_type || '',
       task_prompt: editForm.value.task_prompt || '',
       auto_stop_keywords: editForm.value.auto_stop_keywords || '',
-      enable_automation: editForm.value.enable_automation ? 1 : 0,
     }
     await api(`/tasks/${editForm.value.id}`, { method: 'PUT', _body: data })
     ElMessage.success('任务更新成功')
@@ -738,8 +842,12 @@ const handleStopTask = async () => {
     }
     await loadTasks()
     if (isDetailPage.value) {
+      currentTask.value.status = 'waiting'
+      currentTask.value.running_windows = 0
       refreshBrowsers()
     }
+    // 通知 App 停止全局轮询（所有窗口都已停止）
+    emit('automation-change', false)
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error('停止失败: ' + error.message)
@@ -760,6 +868,9 @@ const handleCloseBrowser = async (browserId) => {
     await api(`/browsers/${browserId}/close`, { method: 'POST' })
     ElMessage.success('浏览器已关闭')
     await refreshBrowsers()
+    // 检查是否还有运行中的窗口
+    const hasRunning = browsers.value.some(b => b.status === 'running')
+    emit('automation-change', hasRunning)
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error('关闭浏览器失败: ' + error.message)
@@ -919,6 +1030,41 @@ const handleStopAutomation = async (browser) => {
   }
 }
 
+// ========== per-window 自动化开关 ==========
+
+const onBrowserSelectionChange = (selection) => {
+  selectedBrowsers.value = selection
+}
+
+const handleToggleAutomation = async (browser, enabled) => {
+  try {
+    await setBrowserAutomationEnabled([browser.id], enabled)
+    ElMessage.success(`窗口 ${browser.id} 自动化已${enabled ? '启用' : '禁用'}`)
+    // 同步更新本地状态
+    const b = currentTask.value.browsers.find(b => b.id === browser.id)
+    if (b) b.automation_enabled = enabled ? 1 : 0
+  } catch (error) {
+    ElMessage.error('切换失败: ' + error.message)
+  }
+}
+
+const handleBatchEnableAutomation = async (enabled) => {
+  const ids = selectedBrowsers.value.map(b => b.id)
+  if (!ids.length) return
+  try {
+    await setBrowserAutomationEnabled(ids, enabled)
+    ElMessage.success(`已${enabled ? '启用' : '禁用'} ${ids.length} 个窗口的自动化`)
+    // 同步更新本地状态
+    for (const b of currentTask.value.browsers) {
+      if (ids.includes(b.id)) {
+        b.automation_enabled = enabled ? 1 : 0
+      }
+    }
+  } catch (error) {
+    ElMessage.error('批量操作失败: ' + error.message)
+  }
+}
+
 // ========== 自动刷新 ==========
 
 let statusPollTimer = null
@@ -927,6 +1073,15 @@ const startStatusPoll = () => {
   stopStatusPoll()
   statusPollTimer = setInterval(async () => {
     if (!isDetailPage.value || !currentTask.value) return
+    
+    // 检查是否有运行中的窗口
+    const hasRunningBrowser = (currentTask.value?.browsers || []).some(b => b.status === 'running')
+    if (!hasRunningBrowser) {
+      // 没有运行中的窗口，停止轮询
+      stopStatusPoll()
+      return
+    }
+    
     // 复用 refreshBrowsers 的原地替换逻辑，保证 Vue 响应式正确更新
     await refreshBrowsers()
     // 检查是否有等待人工介入的
@@ -950,7 +1105,45 @@ const stopStatusPoll = () => {
 }
 
 const goSettings = () => {
-  window.location.hash = '#/settings'
+  emit('navigate', 'settings')
+}
+
+// ========== 自动化日志相关 ==========
+
+const viewAutomationLog = async (browser) => {
+  currentBrowserLog.value = browser
+  logSteps.value = []
+  showLogDrawer.value = true
+  try {
+    const response = await api(`/automation/sessions/browser/${browser.id}/steps`).catch(() => ({ data: { steps: [] } }))
+    logSteps.value = response.data?.steps || []
+  } catch {
+    logSteps.value = []
+  }
+}
+
+const stepStateType = (state) => {
+  const map = { screenshot: 'info', vision: 'primary', answer: 'warning', automation: 'success', waiting: 'default' }
+  return map[state] || 'info'
+}
+
+const stepIconType = (state) => {
+  const map = { screenshot: 'info', vision: 'primary', answer: 'warning', automation: 'success', waiting: 'default' }
+  return map[state] || 'info'
+}
+
+const isSafeImageUrl = (url) => {
+  if (!url) return false
+  return url.startsWith('file://') || url.startsWith('data:image/')
+}
+
+const formatJson = (jsonStr) => {
+  try {
+    const obj = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr
+    return JSON.stringify(obj, null, 2).substring(0, 500)
+  } catch {
+    return String(jsonStr).substring(0, 500)
+  }
 }
 
 onMounted(() => {
@@ -1056,7 +1249,7 @@ const refreshBrowsers = async () => {
 
 /* ---- 详情页 ---- */
 .detail-page {
-  max-width: 1100px;
+  /* 无宽度限制，与上方 banner 保持一致 */
 }
 
 .detail-nav {
@@ -1079,6 +1272,22 @@ const refreshBrowsers = async () => {
 
 .info-card {
   margin-bottom: 16px;
+}
+
+/* el-descriptions label 不换行 */
+.info-card :deep(.el-descriptions__label) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  min-width: 80px;
+  max-width: 120px;
+}
+
+/* el-descriptions content 换行处理 */
+.info-card :deep(.el-descriptions__content) {
+  word-break: break-all;
+  overflow-wrap: break-word;
 }
 
 .browser-list-card {
@@ -1114,5 +1323,87 @@ const refreshBrowsers = async () => {
   color: #606266;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+/* ---- 自动化日志抽屉 ---- */
+.log-summary {
+  margin-bottom: 16px;
+}
+
+.steps-timeline {
+  padding-left: 0;
+}
+
+.step-item {
+  padding-bottom: 4px;
+}
+
+.step-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.step-index {
+  font-weight: 600;
+  color: #409eff;
+  font-size: 13px;
+}
+
+.step-time {
+  font-size: 12px;
+  color: #909399;
+  margin-left: auto;
+}
+
+.step-screenshot {
+  margin: 8px 0;
+}
+
+.step-image {
+  max-height: 200px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: #f5f7fa;
+}
+
+.step-detail {
+  margin-top: 6px;
+}
+
+.step-detail-label {
+  font-size: 12px;
+  color: #606266;
+  margin-bottom: 4px;
+}
+
+.step-json {
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 4px;
+  padding: 8px;
+  font-size: 11px;
+  font-family: 'Consolas', monospace;
+  color: #606266;
+  max-height: 150px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}
+
+/* 长链接处理 */
+.url-link-wrapper {
+  word-break: break-all;
+  overflow-wrap: break-word;
+  max-width: 100%;
+}
+
+.url-link-wrapper :deep(.el-link) {
+  display: inline-block;
+  max-width: 100%;
+  word-break: break-all;
+  overflow-wrap: break-word;
 }
 </style>

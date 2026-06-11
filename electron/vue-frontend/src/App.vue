@@ -14,10 +14,6 @@
           <el-icon><Document /></el-icon>
           <span>任务管理</span>
         </el-menu-item>
-        <el-menu-item index="automation-log">
-          <el-icon><Operation /></el-icon>
-          <span>自动化日志</span>
-        </el-menu-item>
         <el-menu-item index="proxies">
           <el-icon><Connection /></el-icon>
           <span>代理管理</span>
@@ -49,8 +45,7 @@
           </el-result>
         </div>
         <template v-else>
-          <TasksView v-if="currentPage === 'tasks'" />
-          <AutomationLog v-else-if="currentPage === 'automation-log'" />
+          <TasksView v-if="currentPage === 'tasks'" @navigate="handleNavigate" @automation-change="onAutomationStateChange" />
           <ProxiesView v-else-if="currentPage === 'proxies'" />
           <SettingsView v-else-if="currentPage === 'settings'" />
           <LicenseView v-else-if="currentPage === 'license'" />
@@ -83,7 +78,6 @@ import { ElMessage } from 'element-plus'
 import { Document, Operation, Connection, Setting, Key, QuestionFilled, Loading } from '@element-plus/icons-vue'
 import { waitForBackend, api, getPendingInterventions, humanCallback, stopAutomation } from './utils/api.js'
 import TasksView from './views/TasksView.vue'
-import AutomationLog from './views/AutomationLog.vue'
 import ProxiesView from './views/ProxiesView.vue'
 import SettingsView from './views/SettingsView.vue'
 import LicenseView from './views/LicenseView.vue'
@@ -102,6 +96,11 @@ const globalIntervention = ref(null)
 const handleMenuSelect = (index) => {
   currentPage.value = index
   activeMenu.value = index
+}
+
+const handleNavigate = (page) => {
+  currentPage.value = page
+  activeMenu.value = page
 }
 
 const onGlobalHumanResume = async (intervention) => {
@@ -136,7 +135,30 @@ const onGlobalHumanAbort = async (intervention) => {
 let humanPollTimer = null
 let healthCheckTimer = null
 
-const startHumanPoll = () => {
+// 检查是否有运行中的自动化窗口
+const hasRunningAutomation = async () => {
+  try {
+    const res = await api('/tasks')
+    if (res.success && res.data) {
+      return res.data.some(task => task.running_windows > 0)
+    }
+  } catch {
+    // 忽略错误
+  }
+  return false
+}
+
+const startHumanPoll = async () => {
+  // 如果已经在轮询中，不需要重新启动
+  if (humanPollTimer) {
+    return
+  }
+  
+  // 检查是否有运行中的自动化窗口
+  if (!await hasRunningAutomation()) {
+    return
+  }
+  
   stopHumanPoll()
   humanPollTimer = setInterval(async () => {
     try {
@@ -145,6 +167,11 @@ const startHumanPoll = () => {
         const iv = res.data.pending[0]
         globalIntervention.value = iv
         showGlobalIntervention.value = true
+      } else if (res.success && (!res.data?.pending || res.data.pending.length === 0)) {
+        // 如果没有待处理的人工介入请求，检查是否还有运行中的窗口
+        if (!await hasRunningAutomation()) {
+          stopHumanPoll() // 停止轮询
+        }
       }
     } catch {
       // 忽略轮询错误
@@ -156,6 +183,15 @@ const stopHumanPoll = () => {
   if (humanPollTimer) {
     clearInterval(humanPollTimer)
     humanPollTimer = null
+  }
+}
+
+// 当从任务详情页面返回时，通知 App 开始/停止轮询
+const onAutomationStateChange = (hasRunning) => {
+  if (hasRunning) {
+    startHumanPoll()
+  } else {
+    stopHumanPoll()
   }
 }
 
@@ -176,6 +212,7 @@ onMounted(async () => {
     }
   }, 30000)
 
+  // 初始检查：只有有运行中窗口时才启动轮询
   startHumanPoll()
 })
 

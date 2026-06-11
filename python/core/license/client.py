@@ -11,7 +11,7 @@ import os
 import platform
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Dict, Any
 import json
@@ -175,8 +175,9 @@ class LicenseClient:
                     expire_str = data.get('expire_at')
                     if expire_str:
                         try:
-                            self._expire_at = datetime.fromisoformat(expire_str.replace('Z', '+00:00'))
-                        except ValueError:
+                            # 解析过期时间，统一转换为北京时间
+                            self._expire_at = self._parse_expire_time(expire_str)
+                        except Exception:
                             self._expire_at = None
                     self._license_type = data.get('license_type')
                     self._local_license = data
@@ -185,6 +186,41 @@ class LicenseClient:
             self._expire_at = None
             self._license_type = None
             self._local_license = {}
+
+    def _parse_expire_time(self, expire_str: str) -> Optional[datetime]:
+        """解析过期时间字符串，确保使用正确的时区"""
+        if not expire_str:
+            return None
+        
+        beijing_tz = timezone(timedelta(hours=8))
+        
+        # 如果已经是 ISO 格式带时区
+        if 'T' in expire_str or '+' in expire_str or expire_str.endswith('Z'):
+            try:
+                dt = datetime.fromisoformat(expire_str.replace('Z', '+00:00'))
+                return dt.astimezone(beijing_tz)
+            except ValueError:
+                pass
+        
+        # 如果是 "YYYY-MM-DD HH:mm:ss" 格式（无时区），直接作为北京时间
+        if ' ' in expire_str and '-' in expire_str:
+            try:
+                parts = expire_str.split(' ')
+                date_part = parts[0]
+                time_part = parts[1] if len(parts) > 1 else '00:00:00'
+                y, m, d = date_part.split('-')
+                hh, mm, ss = time_part.split(':')
+                return datetime(int(y), int(m), int(d), int(hh), int(mm), int(ss), tzinfo=beijing_tz)
+            except ValueError:
+                pass
+        
+        # 如果是 Unix 时间戳
+        try:
+            return datetime.fromtimestamp(float(expire_str), tz=beijing_tz)
+        except ValueError:
+            pass
+        
+        return None
 
     def _save_local_license(self):
         """保存授权信息到本地"""
@@ -214,8 +250,8 @@ class LicenseClient:
 
     def activate(self, license_key: str, client_version: str = "1.0.0") -> Dict[str, Any]:
         """同步方式激活授权（保持向后兼容）"""
-        import logging as _log
-        _logger = _log.getLogger("license_client.activate")
+        from loguru import logger
+        _logger = logger
         import asyncio
         try:
             loop = asyncio.get_running_loop()
@@ -241,8 +277,8 @@ class LicenseClient:
 
     def _activate_sync(self, license_key: str, client_version: str) -> Dict[str, Any]:
         """同步激活实现"""
-        import logging as _log
-        _logger = _log.getLogger("license_client._activate_sync")
+        from loguru import logger
+        _logger = logger
         try:
             _logger.info(f"[激活调试] 数据目录: {self._data_dir}")
             _logger.info(f"[激活调试] 授权文件路径: {self._local_db_path}")
@@ -271,10 +307,7 @@ class LicenseClient:
             if data.get("success"):
                 self._token = data["token"]
                 expire_str = data["expire_at"]
-                try:
-                    self._expire_at = datetime.fromisoformat(expire_str.replace('Z', '+00:00'))
-                except ValueError:
-                    self._expire_at = None
+                self._expire_at = self._parse_expire_time(expire_str)
                 self._license_type = data.get("license_type")
                 self._save_local_license()
 
@@ -323,17 +356,14 @@ class LicenseClient:
             data = resp.json()
 
             if data.get("valid") and data.get("expire_at"):
-                try:
-                    self._expire_at = datetime.fromisoformat(data["expire_at"].replace('Z', '+00:00'))
-                    self._save_local_license()
-                except ValueError:
-                    pass
+                self._expire_at = self._parse_expire_time(data["expire_at"])
+                self._save_local_license()
 
             return data
         except httpx.TimeoutException:
             if self._expire_at:
                 grace_period = timedelta(hours=self._offline_grace_hours)
-                if datetime.now() < self._expire_at + grace_period:
+                if datetime.now().astimezone() < self._expire_at + grace_period:
                     return {
                         "valid": True,
                         "offline": True,
@@ -360,17 +390,14 @@ class LicenseClient:
             if data.get("valid") and data.get("token"):
                 self._token = data["token"]
                 if data.get("expire_at"):
-                    try:
-                        self._expire_at = datetime.fromisoformat(data["expire_at"].replace('Z', '+00:00'))
-                    except ValueError:
-                        pass
+                    self._expire_at = self._parse_expire_time(data["expire_at"])
                 self._license_type = data.get("type")
                 self._save_local_license()
 
             return data
         except httpx.TimeoutException:
             if self._token and self._expire_at:
-                if datetime.now() < self._expire_at:
+                if datetime.now().astimezone() < self._expire_at:
                     return {
                         "valid": True,
                         "offline": True,
@@ -399,14 +426,31 @@ class LicenseClient:
             # 用保存时间近似激活时间
             activated_at = self._local_license.get("saved_at")
 
+        # 统一使用北京时间 (Asia/Shanghai) 进行比较和格式化，避免时区问题
+        beijing_tz = timezone(timedelta(hours=8))
+        
+        # 获取当前北京时间
+        now_beijing = datetime.now(beijing_tz)
+        
+        # 获取过期时间的北京时间
+        if self._expire_at:
+            # 如果 expire_at 是带时区的，转换为北京时间
+            if self._expire_at.tzinfo is not None:
+                expire_at_beijing = self._expire_at.astimezone(beijing_tz)
+            else:
+                # 如果 expire_at 没有时区信息，假设它是北京时间
+                expire_at_beijing = self._expire_at.replace(tzinfo=beijing_tz)
+        else:
+            expire_at_beijing = None
+
         return {
             "is_activated": self.is_activated,
             "machine_id": self._machine_id,
             "token": self._token[:20] + "..." if self._token else None,
             "license_type": self._license_type,
-            "expire_at": self._expire_at.isoformat() if self._expire_at else None,
-            "days_remaining": (self._expire_at - datetime.now()).days if self._expire_at else None,
-            "is_expired": datetime.now() > self._expire_at if self._expire_at else True,
+            "expire_at": expire_at_beijing.strftime("%Y-%m-%d %H:%M:%S") if expire_at_beijing else None,
+            "days_remaining": (expire_at_beijing - now_beijing).days if expire_at_beijing else None,
+            "is_expired": now_beijing > expire_at_beijing if expire_at_beijing else True,
             "total_days": total_days,
             "activated_at": activated_at,
         }

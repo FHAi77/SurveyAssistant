@@ -43,6 +43,8 @@ async def get_logs(
 
     async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute("PRAGMA busy_timeout=10000")
 
         conditions = []
         params = []
@@ -114,6 +116,8 @@ async def create_log(
 
     async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute("PRAGMA busy_timeout=10000")
         cursor = await db.execute(
             """INSERT INTO logs (task_id, browser_id, level, message, metadata, created_at)
                VALUES (?, ?, ?, ?, ?, datetime('now'))""",

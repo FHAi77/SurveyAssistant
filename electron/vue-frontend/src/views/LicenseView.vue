@@ -13,8 +13,8 @@
         <div class="license-status-title" style="color: #52c41a;">已激活</div>
         <div class="license-status-desc">
           授权有效期至: {{ formatDateTime(licenseInfo.expire_at) }}
-          <span v-if="licenseInfo.days_remaining > 0" style="color: #52c41a; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
-          <span v-else style="color: #ff4d4f; margin-left: 8px;">(已过期)</span>
+          <span v-if="!licenseInfo.is_expired && licenseInfo.days_remaining > 0" style="color: #52c41a; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
+          <span v-else style="color: #ff4d4f; margin-left: 8px;">({{ licenseInfo.is_expired ? '已过期' : '即将到期' }})</span>
         </div>
       </div>
 
@@ -24,8 +24,8 @@
         <div class="license-status-title" style="color: #1890ff;">试用中</div>
         <div class="license-status-desc">
           试用有效期至: {{ formatDateTime(licenseInfo.expire_at) }}
-          <span v-if="licenseInfo.days_remaining > 0" style="color: #1890ff; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
-          <span v-else style="color: #ff4d4f; margin-left: 8px;">(已过期)</span>
+          <span v-if="!licenseInfo.is_expired && licenseInfo.days_remaining > 0" style="color: #1890ff; margin-left: 8px;">({{ licenseInfo.days_remaining }} 天剩余)</span>
+          <span v-else style="color: #ff4d4f; margin-left: 8px;">({{ licenseInfo.is_expired ? '已过期' : '即将到期' }})</span>
         </div>
       </div>
 
@@ -150,7 +150,8 @@ const licenseInfo = ref({
   machine_id: '',
   total_days: 0,
   days_remaining: 0,
-  license_type: null
+  license_type: null,
+  is_expired: true
 })
 const licenseKey = ref('')
 const activating = ref(false)
@@ -159,6 +160,8 @@ const deactivating = ref(false)
 const loadLicenseInfo = async () => {
   try {
     const response = await api('/license/info')
+    console.log('[License] API响应:', response)
+    console.log('[License] is_expired:', response?.is_expired, 'days_remaining:', response?.days_remaining)
     // /license/info 返回 LicenseInfoResponse 直接序列化，无 data 包装
     licenseInfo.value = response || {
       is_activated: false,
@@ -168,7 +171,8 @@ const loadLicenseInfo = async () => {
       machine_id: '',
       total_days: 0,
       days_remaining: 0,
-      license_type: null
+      license_type: null,
+      is_expired: true
     }
   } catch (error) {
     console.error('加载授权信息失败:', error)
@@ -180,7 +184,8 @@ const loadLicenseInfo = async () => {
       machine_id: '',
       total_days: 0,
       days_remaining: 0,
-      license_type: null
+      license_type: null,
+      is_expired: true
     }
   }
 }

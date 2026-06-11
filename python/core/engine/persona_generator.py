@@ -7,16 +7,12 @@
 - 支持配额图片转画像
 """
 import json
-import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
-
 from loguru import logger
 
 from core.config import settings
 from core.engine.prompt_manager import render_prompt
-
-logger = logging.getLogger(__name__)
 
 
 class PersonaGenerator:

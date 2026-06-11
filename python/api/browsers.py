@@ -85,7 +85,7 @@ async def close_browser(browser_id: int, db: aiosqlite.Connection = Depends(get_
 
     if profile_uuid:
         try:
-            await browser_manager.get_provider(provider).stop(browser_id, profile_uuid)
+            await browser_manager.stop_browser(browser_id, profile_uuid, provider)
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"关闭浏览器失败: {e}")
 
@@ -164,7 +164,7 @@ async def delete_browsers_by_task(task_id: int, db: aiosqlite.Connection = Depen
         await wm.stop_browser(browser_id_row)
         if profile_uuid:
             try:
-                await browser_manager.get_provider(provider).stop(browser_id_row, profile_uuid)
+                await browser_manager.stop_browser(browser_id_row, profile_uuid, provider)
             except Exception:
                 pass
         # 2. 更新 DB 状态

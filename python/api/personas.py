@@ -4,15 +4,14 @@
 
 提供画像生成和查询接口。
 """
-import logging
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException
+from loguru import logger
 
 from core.engine.database_migration import get_persona, save_persona
 from core.engine.persona_generator import PersonaGenerator
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/personas", tags=["personas"])
 
 

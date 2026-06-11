@@ -76,6 +76,16 @@ class LicenseConfig(BaseModel):
     auto_verify_on_startup: bool = True
 
 
+class UpstreamProxyConfig(BaseModel):
+    """上游代理配置 - 系统级第一层代理（用于连接外网/提供商代理）"""
+    enabled: bool = False
+    protocol: str = "socks5"
+    host: str = "127.0.0.1"
+    port: int = 1080
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+
 class Settings(BaseModel):
     """主配置容器"""
     adspower: AdsPowerConfig = Field(default_factory=AdsPowerConfig)
@@ -85,6 +95,7 @@ class Settings(BaseModel):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     proxy: ProxyConfig = Field(default_factory=ProxyConfig)
     license: LicenseConfig = Field(default_factory=LicenseConfig)
+    upstream_proxy: UpstreamProxyConfig = Field(default_factory=UpstreamProxyConfig)
 
 
 # 全局配置实例

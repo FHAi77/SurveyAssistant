@@ -5,11 +5,16 @@
 在现有数据库基础上新增自动化相关表和字段。
 """
 import aiosqlite
-import logging
 
 from core.database import db_path
+from loguru import logger
 
-logger = logging.getLogger(__name__)
+
+async def _configure_db(db):
+    """统一配置数据库连接：WAL 模式 + 等待锁超时"""
+    await db.execute("PRAGMA journal_mode=WAL")
+    await db.execute("PRAGMA busy_timeout=10000")
+    db.row_factory = aiosqlite.Row
 
 
 async def migrate():
@@ -17,7 +22,7 @@ async def migrate():
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     async with aiosqlite.connect(db_path) as db:
-        db.row_factory = aiosqlite.Row
+        await _configure_db(db)
 
         # 获取现有表列表
         async with db.execute(
@@ -73,6 +78,10 @@ async def migrate():
             if "provider_config_snapshot" not in cols:
                 await db.execute("ALTER TABLE browsers ADD COLUMN provider_config_snapshot TEXT")
                 logger.info("[DB Migration] browsers 表新增字段: provider_config_snapshot")
+            # ── per-window 自动化开关 ──────────────────────────────────────
+            if "automation_enabled" not in cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN automation_enabled INTEGER DEFAULT 1")
+                logger.info("[DB Migration] browsers 表新增字段: automation_enabled")
             for col, sql in migrations.items():
                 if col not in cols:
                     await db.execute(sql)
@@ -193,7 +202,7 @@ async def migrate():
 async def get_persona(task_id: int, slot_id: str) -> dict | None:
     """获取指定任务+窗口的最新画像"""
     async with aiosqlite.connect(db_path) as db:
-        db.row_factory = aiosqlite.Row
+        await _configure_db(db)
         async with db.execute(
             "SELECT persona_json FROM personas WHERE task_id=? AND slot_id=? ORDER BY generated_at DESC LIMIT 1",
             (task_id, slot_id),
@@ -208,6 +217,7 @@ async def get_persona(task_id: int, slot_id: str) -> dict | None:
 async def save_persona(task_id: int, slot_id: str, persona: dict) -> None:
     """保存用户画像"""
     async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
         import json
         await db.execute(
             "INSERT INTO personas (task_id, slot_id, persona_json) VALUES (?, ?, ?)",
@@ -219,7 +229,7 @@ async def save_persona(task_id: int, slot_id: str, persona: dict) -> None:
 async def get_history_answers(task_id: int, slot_id: str) -> list:
     """获取历史答案（用于答案生成上下文）"""
     async with aiosqlite.connect(db_path) as db:
-        db.row_factory = aiosqlite.Row
+        await _configure_db(db)
         async with db.execute(
             "SELECT question_key, question_text, answer_text FROM confirmed_answers WHERE task_id=? AND slot_id=? ORDER BY created_at",
             (task_id, slot_id),
@@ -239,6 +249,7 @@ async def save_confirmed_answer(
 ) -> None:
     """保存已确认答案"""
     async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
         await db.execute(
             """INSERT INTO confirmed_answers
                (task_id, slot_id, page_key, question_key, question_text, answer_text, evidence_quote)
@@ -251,6 +262,7 @@ async def save_confirmed_answer(
 async def create_automation_session(task_id: int, slot_id: str, session_id: str, run_id: str = "") -> None:
     """创建自动化会话记录"""
     async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
         await db.execute(
             "INSERT INTO automation_sessions (task_id, slot_id, session_id, run_id) VALUES (?, ?, ?, ?)",
             (task_id, slot_id, session_id, run_id),
@@ -261,6 +273,7 @@ async def create_automation_session(task_id: int, slot_id: str, session_id: str,
 async def update_session_status(session_id: str, status: str) -> None:
     """更新会话状态"""
     async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
         if status in ("completed", "failed", "paused"):
             await db.execute(
                 "UPDATE automation_sessions SET status=?, ended_at=CURRENT_TIMESTAMP WHERE session_id=?",

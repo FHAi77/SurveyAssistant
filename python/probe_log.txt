@@ -1,0 +1,28 @@
+[19:12:26.666] LISTENING 127.0.0.1:1081
+[19:12:35.080] ACCEPT from ('127.0.0.1', 54558)
+[19:12:35.082] --- STAGE 1: Reading greeting byte by byte ---
+[19:12:35.084]   +byte 0x05  total=1  buf=05
+[19:12:35.085]   +byte 0x01  total=2  buf=0501
+[19:12:35.087]   +byte 0x00  total=3  buf=050100
+[19:12:35.088]   greeting COMPLETE: VER=0x05 NMETHODS=1
+[19:12:35.090]   sent \x05\x00
+[19:12:35.091] --- STAGE 2: Reading CONNECT request byte by byte ---
+[19:12:35.093]   +byte 0x05  total=1  repr=b'\x05'
+[19:12:35.094]   +byte 0x01  total=2  repr=b'\x05\x01'
+[19:12:35.095]   +byte 0x00  total=3  repr=b'\x05\x01\x00'
+[19:12:35.097]   +byte 0x03  total=4  repr=b'\x05\x01\x00\x03'
+[19:12:35.098]   +byte 0x0a  total=5  repr=b'\x05\x01\x00\x03\n'
+[19:12:35.100]   +byte 0x69  total=6  repr=b'\x05\x01\x00\x03\ni'
+[19:12:35.101]   +byte 0x70  total=7  repr=b'\x05\x01\x00\x03\nip'
+[19:12:35.102]   +byte 0x69  total=8  repr=b'\x05\x01\x00\x03\nipi'
+[19:12:35.103]   +byte 0x6e  total=9  repr=b'\x05\x01\x00\x03\nipin'
+[19:12:35.104]   +byte 0x66  total=10  repr=b'\x05\x01\x00\x03\nipinf'
+[19:12:35.105]   +byte 0x6f  total=11  repr=b'\x05\x01\x00\x03\nipinfo'
+[19:12:35.106]   +byte 0x2e  total=12  repr=b'\x05\x01\x00\x03\nipinfo.'
+[19:12:35.107]   +byte 0x69  total=13  repr=b'\x05\x01\x00\x03\nipinfo.i'
+[19:12:35.108]   +byte 0x6f  total=14  repr=b'\x05\x01\x00\x03\nipinfo.io'
+[19:12:35.109]   +byte 0x00  total=15  repr=b'\x05\x01\x00\x03\nipinfo.io\x00'
+[19:12:35.110]   +byte 0x50  total=16  repr=b'\x05\x01\x00\x03\nipinfo.io\x00P'
+[19:12:43.092]   CONNECT TIMEOUT
+[19:12:43.095] FINAL BUF: b'\x05\x01\x00\x03\nipinfo.io\x00P'
+[19:12:43.097] DONE

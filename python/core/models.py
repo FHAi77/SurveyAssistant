@@ -67,6 +67,19 @@ class Browser(Base):
     error_message = Column(Text, nullable=True)
     started_at = Column(DateTime, nullable=True)
     closed_at = Column(DateTime, nullable=True)
+    # 二期新增字段
+    slot_id = Column(String(100), nullable=True)
+    session_id = Column(String(100), nullable=True)
+    automation_status = Column(String(20), nullable=False, default="idle")
+    current_state = Column(String(50), nullable=True)
+    human_intervention_count = Column(Integer, nullable=False, default=0)
+    automation_enabled = Column(Integer, nullable=False, default=1)
+    # 全局单浏览器模式快照字段
+    provider = Column(String(50), nullable=True)
+    proxy_snapshot = Column(Text, nullable=True)
+    fingerprint_snapshot = Column(Text, nullable=True)
+    provider_response = Column(Text, nullable=True)
+    provider_config_snapshot = Column(Text, nullable=True)
 
     task = relationship("Task", back_populates="browsers")
 

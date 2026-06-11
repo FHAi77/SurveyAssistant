@@ -6,10 +6,9 @@
 
 通过 AdsPower 启动浏览器并使用 Playwright 进行控制
 """
-import logging
 from typing import Any, Dict, Optional
 
-logger = logging.getLogger(__name__)
+from loguru import logger
 
 
 class BrowserLauncher:

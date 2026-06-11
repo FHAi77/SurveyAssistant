@@ -8,15 +8,12 @@
 - 随机延迟，模拟人工操作节奏
 """
 import asyncio
-import logging
 import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
 from playwright.async_api import Page
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass

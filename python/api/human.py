@@ -4,16 +4,16 @@
 
 提供人工介入请求/恢复接口。
 """
-import logging
 import uuid
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from loguru import logger
+
 from core.engine.human_intervention_manager import HumanInterventionManager
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/human", tags=["human"])
 
 # 全局干预管理器注册表（keyed by task_id）

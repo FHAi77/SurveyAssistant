@@ -45,11 +45,9 @@
         </el-form-item>
         <el-form-item label="代理类型" prop="protocol">
           <el-select v-model="form.protocol" placeholder="请选择代理类型" style="width: 100%">
-            <el-option label="HTTP" value="http" />
-            <el-option label="HTTPS" value="https" />
             <el-option label="SOCKS5" value="socks5" />
-            <el-option label="SSH" value="ssh" />
           </el-select>
+          <div class="form-hint" style="color: #E6A23C;">当前代理仅支持 SOCKS5 协议，不支持 HTTP/HTTPS 协议</div>
         </el-form-item>
         <el-form-item label="主机地址" prop="host">
           <el-input v-model="form.host" placeholder="例: 192.168.0.1 或 us.cliproxy.io" />
@@ -61,7 +59,7 @@
           <el-input v-model="form.user" placeholder="代理认证用户名（可选）" />
         </el-form-item>
         <el-form-item label="密码" prop="password">
-          <el-input v-model="form.password" type="password" placeholder="代理认证密码（可选）" show-password />
+          <el-input v-model="form.password" placeholder="代理认证密码（可选）" />
         </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="form.remark" placeholder="代理备注信息（可选）" />
@@ -90,7 +88,7 @@ const formRef = ref(null)
 const form = ref({
   id: null,
   name: '',
-  protocol: 'http',
+  protocol: 'socks5',
   host: '',
   port: '',
   user: '',
@@ -112,7 +110,7 @@ const resetForm = () => {
   form.value = {
     id: null,
     name: '',
-    protocol: 'http',
+    protocol: 'socks5',
     host: '',
     port: '',
     user: '',
@@ -146,11 +144,11 @@ const handleEdit = (row) => {
   form.value = {
     id: row.id || null,
     name: row.name || '',
-    protocol: row.protocol || 'http',
+    protocol: row.protocol || 'socks5',
     host: row.host || '',
     port: String(row.port || ''),
     user: row.username || '',
-    password: '',
+    password: row.password || '',
     remark: row.remark || ''
   }
   showDialog.value = true

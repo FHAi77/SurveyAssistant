@@ -10,12 +10,9 @@ DOM 坐标修正器 - 通过 DOM 查找精确修正控件坐标
 - 无控件（has_control=none）：扩展 bbox 到文字区域水平中央
 - 视觉可见性：只处理 display≠none, visibility≠hidden, opacity>0 的元素
 """
-import logging
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
-
-logger = logging.getLogger(__name__)
 
 # 已知的 has_control 值
 _VALID_HAS_CONTROL = frozenset({"none", "checkbox", "radio", "icon", "text_input"})

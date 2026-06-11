@@ -5,17 +5,15 @@
 提供自动化任务控制接口。
 """
 import asyncio
-import logging
 import uuid
 from typing import Optional
 
 import aiosqlite
 from fastapi import APIRouter, Body, Depends, HTTPException
-
+from loguru import logger
 from core.database import get_db
 from core.engine.window_manager import get_window_manager
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/automation", tags=["automation"])
 
 
@@ -25,11 +23,11 @@ async def start_automation(
     browser_ids: list[int] = Body(...),
     db: aiosqlite.Connection = Depends(get_db),
 ):
-    """启动自动化答题"""
+    """启动自动化答题（按窗口粒度控制，每窗口独立判断 automation_enabled）"""
     wm = get_window_manager()
 
     async with db.execute(
-        "SELECT task_prompt, auto_stop_keywords, enable_automation FROM tasks WHERE id = ?",
+        "SELECT task_prompt, auto_stop_keywords FROM tasks WHERE id = ?",
         (task_id,)
     ) as cursor:
         row = await cursor.fetchone()
@@ -38,15 +36,11 @@ async def start_automation(
 
     task_prompt = row[0] or ""
     auto_stop_keywords = row[1] or ""
-    enable_automation = row[2] if row[2] is not None else 1
-
-    if not enable_automation:
-        return {"success": False, "message": "该任务未启用自动化"}
 
     results = []
     for browser_id in browser_ids:
         async with db.execute(
-            "SELECT ws_endpoint, profile_uuid FROM browsers WHERE id = ? AND task_id = ?",
+            "SELECT ws_endpoint, profile_uuid, automation_enabled FROM browsers WHERE id = ? AND task_id = ?",
             (browser_id, task_id)
         ) as cursor:
             brow = await cursor.fetchone()
@@ -55,6 +49,12 @@ async def start_automation(
                 continue
 
         ws_endpoint = brow[0] or ""
+        automation_enabled = brow[2] if brow[2] is not None else 1
+
+        if not automation_enabled:
+            results.append({"browser_id": browser_id, "ok": False, "reason": "该窗口未启用自动化"})
+            continue
+
         if not ws_endpoint:
             results.append({"browser_id": browser_id, "ok": False, "reason": "浏览器 ws_endpoint 不存在"})
             continue
@@ -77,7 +77,8 @@ async def start_automation(
                     page=page,
                     ws_endpoint=ws_endpoint,
                     slot_id=slot_id,
-                    config={"enable_automation": True, "enable_vision_cache": True},
+                    automation_enabled=bool(automation_enabled),
+                    config={"enable_vision_cache": True},
                     auto_stop_keywords=auto_stop_keywords,
                 )
 

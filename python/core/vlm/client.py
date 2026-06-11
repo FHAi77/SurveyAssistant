@@ -8,12 +8,11 @@ VLM 客户端 - AI 页面理解
 """
 import base64
 import httpx
-import logging
 from typing import Any, Dict, Optional
 
-from core.config import settings
+from loguru import logger
 
-logger = logging.getLogger(__name__)
+from core.config import settings
 
 
 class VLMClient:

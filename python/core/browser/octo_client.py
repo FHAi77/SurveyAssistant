@@ -2,14 +2,15 @@
 """
 Octo Browser 本地 API 客户端（one-time 模式）。
 
-API 规范来源：docs/octo全文文档.json
+API 规范来源：docs/octo 全文文档.json
 本地服务地址：http://localhost:58888
+无需认证，直接调用。
 """
 import aiohttp
-import logging
+import json
 from typing import Any, Dict, Optional
 
-logger = logging.getLogger(__name__)
+from loguru import logger
 
 
 class OctoClient:
@@ -17,8 +18,9 @@ class OctoClient:
 
     DEFAULT_BASE_URL = "http://localhost:58888"
 
-    def __init__(self, base_url: str = DEFAULT_BASE_URL) -> None:
+    def __init__(self, base_url: str = DEFAULT_BASE_URL, timeout: int = 60) -> None:
         self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
         self._session: Optional[aiohttp.ClientSession] = None
 
     async def _request(self, method: str, path: str, json: Any = None) -> Dict[str, Any]:
@@ -28,31 +30,22 @@ class OctoClient:
         url = f"{self.base_url}{path}"
         logger.info(f"[OctoClient] {method} {url}")
         try:
-            async with self._session.request(method, url, json=json, timeout=aiohttp.ClientTimeout(total=60)) as resp:
+            async with self._session.request(
+                method, url, json=json, timeout=aiohttp.ClientTimeout(total=self.timeout)
+            ) as resp:
                 text = await resp.text()
                 logger.info(f"[OctoClient] {method} {url} -> {resp.status}")
                 try:
-                    return {"_http_code": resp.status, **resp.json()}
+                    parsed = await resp.json()
+                    # /api/profiles/active 返回数组，包装为 dict 以保持返回类型一致
+                    if isinstance(parsed, list):
+                        return {"_http_code": resp.status, "data": parsed}
+                    return {"_http_code": resp.status, **parsed}
                 except Exception:
                     return {"_http_code": resp.status, "_raw": text}
         except aiohttp.ClientError as exc:
             logger.error(f"[OctoClient] 请求失败 {method} {url}: {exc}")
             return {"_http_code": -1, "error": str(exc)}
-
-    async def login(self, email: str, api_token: str) -> Dict[str, Any]:
-        """
-        登录鉴权。
-
-        Octo 桌面客户端需要先用 email + api_token 登录。
-        成功后后续请求自动带认证状态。
-
-        响应示例：{"msg": "Logged in successfully"}
-        """
-        return await self._request(
-            "POST",
-            "/api/login",
-            json={"email": email, "api_token": api_token},
-        )
 
     async def one_time_start(
         self,
@@ -90,6 +83,7 @@ class OctoClient:
             "flags": flags or [],
             "timeout": timeout,
         }
+        logger.info(f"[OctoClient] one_time_start payload: {json.dumps(payload, ensure_ascii=False)}")
         return await self._request("POST", "/api/profiles/one_time/start", json=payload)
 
     async def stop(self, uuid: str) -> Dict[str, Any]:
@@ -99,6 +93,24 @@ class OctoClient:
         响应示例：{"msg": "Profile stopped"}
         """
         return await self._request("POST", "/api/profiles/stop", json={"uuid": uuid})
+
+    async def active(self) -> Dict[str, Any]:
+        """
+        获取当前所有活跃的浏览器会话（含 one-time）。
+
+        响应示例：
+            [
+                {
+                    "uuid": "...",
+                    "state": "STARTED",
+                    "ws_endpoint": "ws://127.0.0.1:55834/devtools/browser/...",
+                    "debug_port": "55834",
+                    "one_time": true,
+                    ...
+                }
+            ]
+        """
+        return await self._request("GET", "/api/profiles/active")
 
     async def close(self) -> None:
         if self._session:

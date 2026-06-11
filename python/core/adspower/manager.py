@@ -8,11 +8,11 @@ AdsPower Browser 浏览器管理器
 """
 import asyncio
 import json
-import logging
 from typing import Any, Dict, List, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from loguru import logger
 from core.adspower.client import AdsPowerClient
 from core.config import settings
 
@@ -21,8 +21,6 @@ try:
     _HAS_WEBSOCKETS = True
 except ImportError:
     _HAS_WEBSOCKETS = False
-
-logger = logging.getLogger(__name__)
 
 
 # OS 类型 → AdsPower random_ua 的 ua_system_version 映射表
@@ -128,24 +126,58 @@ async def open_url_in_new_tab(ws_endpoint: str, url: str, timeout: float = 15.0)
 
 def parse_proxy_url(proxy_url: str) -> Optional[Dict[str, Any]]:
     """
-    解析代理连接字符串
-    格式: host:port:username:password
-    返回 AdsPower 代理配置格式
+    解析代理连接字符串。
+
+    支持格式：
+    - host:port
+    - host:port:username:password
+    - protocol://host:port
+    - protocol://username:password@host:port
+
+    返回 AdsPower 代理配置格式。
     """
     if not proxy_url or not proxy_url.strip():
         return None
 
-    parts = proxy_url.split(":")
-    if len(parts) not in (2, 4):
-        logger.warning(f"代理格式错误，应为 host:port 或 host:port:username:password: {proxy_url}")
-        return None
+    raw_value = proxy_url.strip()
 
     try:
+        if "://" in raw_value:
+            from urllib.parse import urlparse
+
+            parsed = urlparse(raw_value)
+            protocol = (parsed.scheme or "http").lower()
+            if protocol not in {"http", "https", "socks5", "ssh"}:
+                logger.warning(f"不支持的代理协议: {protocol}, proxy_url={proxy_url}")
+                return None
+            if not parsed.hostname or not parsed.port:
+                logger.warning(f"代理格式错误，应包含 host 和 port: {proxy_url}")
+                return None
+
+            proxy: Dict[str, Any] = {
+                "type": protocol,
+                "host": parsed.hostname,
+                "port": str(parsed.port),
+            }
+            if parsed.username:
+                proxy["user"] = parsed.username
+            if parsed.password:
+                proxy["password"] = parsed.password
+            return proxy
+
+        parts = raw_value.split(":")
+        if len(parts) not in (2, 4):
+            logger.warning(
+                "代理格式错误，应为 host:port、host:port:username:password、"
+                f"protocol://host:port 或 protocol://username:password@host:port: {proxy_url}"
+            )
+            return None
+
         host = parts[0]
         port = parts[1]
         has_auth = len(parts) == 4
 
-        proxy: Dict[str, Any] = {"type": "http", "host": host, "port": port}
+        proxy = {"type": "http", "host": host, "port": port}
         if has_auth:
             proxy["user"] = parts[2]
             proxy["password"] = parts[3]

@@ -4,16 +4,14 @@
 
 管理所有自动化窗口线程，提供启动/停止/暂停/恢复能力。
 """
+import aiosqlite
 import asyncio
-import logging
 import sys
 import threading
 import uuid
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
-
-logger = logging.getLogger(__name__)
 
 
 def _resolve_db_path() -> str:
@@ -27,7 +25,8 @@ def _update_browser_db_status(browser_id: int, automation_status: str,
     """同步写 DB 的 automation_status 和 current_state（供线程调用）"""
     import sqlite3
     db_path = _resolve_db_path()
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.execute("PRAGMA busy_timeout=10000")
     try:
         conn.execute(
             "UPDATE browsers SET automation_status=?, current_state=? WHERE id=?",
@@ -64,10 +63,24 @@ class WindowManager:
         page,
         ws_endpoint: str,
         slot_id: str,
+        automation_enabled: bool = True,
         config: Optional[Dict[str, Any]] = None,
         auto_stop_keywords: str = "",
     ) -> Dict[str, Any]:
-        """启动自动化引擎"""
+        """启动自动化引擎。automation_enabled 强制从 DB 读取，覆盖调用方传入的值。"""
+        # 强制从 DB 读取 per-window 开关，确保始终受 per-window 控制
+        from core.database import db_path
+        async with aiosqlite.connect(db_path) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
+            async with db.execute(
+                "SELECT automation_enabled FROM browsers WHERE id = ?",
+                (browser_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                if row is not None and row[0] is not None:
+                    automation_enabled = bool(row[0])
+
         with self._lock_inner:
             if browser_id in self._engines:
                 logger.warning(f"[WindowManager] 引擎已存在 browser={browser_id}，先停止")
@@ -79,7 +92,7 @@ class WindowManager:
             )
 
             cfg = EngineConfig(
-                enable_automation=config.get("enable_automation", True) if config else True,
+                enable_automation=automation_enabled,
                 enable_vision_cache=config.get("enable_vision_cache", True) if config else True,
                 auto_stop_keywords=auto_stop_keywords,
             )

@@ -8,7 +8,7 @@
         <div class="card-header">
           <span>指纹浏览器设置</span>
           <el-button type="primary" plain @click="openBrowserSwitchDialog">
-            重新选择浏览器
+            切换浏览器
           </el-button>
         </div>
       </template>
@@ -22,13 +22,9 @@
         <el-descriptions-item label="API 地址">
           {{ settings.active_browser?.connection_config?.api_url || '-' }}
         </el-descriptions-item>
-        <el-descriptions-item label="默认启动策略">
-          {{ settings.active_browser?.default_launch_config?.delete_cache === false ? '保留缓存' : '默认清理缓存' }}
-        </el-descriptions-item>
       </el-descriptions>
       <div class="form-hint" style="margin-top: 12px;">
-        全局单浏览器模式：系统一次只启用一种指纹浏览器，任务统一继承此配置。
-        如需更换，请点击「重新选择浏览器」。
+        点击「切换浏览器」可切换类型、修改 API 地址、分组密钥或启动超时等配置。
       </div>
     </el-card>
 
@@ -49,22 +45,18 @@
 
       <!-- 步骤1：选择浏览器类型 -->
       <div v-if="switchStep === 1">
-        <el-radio-group v-model="switchForm.provider" style="display: flex; flex-direction: column; gap: 12px; width: 100%;">
-          <el-radio value="adspower" style="height: auto; padding: 12px 16px; border: 1px solid #dcdfe6; border-radius: 4px; width: 100%;">
-            <div>
-              <div style="font-weight: 600; font-size: 15px;">AdsPower Browser</div>
-              <div style="color: #909399; font-size: 13px; margin-top: 4px;">
-                成熟稳定，支持窗口复用、指纹管理、历史记录。适合长时间运行的自动化任务。
-              </div>
+        <el-radio-group v-model="switchForm.provider" class="browser-radio-group">
+          <el-radio value="adspower">
+            <div class="browser-radio-title">AdsPower Browser</div>
+            <div class="browser-radio-desc">
+              成熟稳定，支持窗口复用、指纹管理、历史记录。适合长时间运行的自动化任务。
             </div>
           </el-radio>
-          <el-radio value="octo_one_time" style="height: auto; padding: 12px 16px; border: 1px solid #dcdfe6; border-radius: 4px; width: 100%;">
-            <div>
-              <div style="font-weight: 600; font-size: 15px;">Octo Browser（一次性窗口）</div>
-              <div style="color: #909399; font-size: 13px; margin-top: 4px;">
-                每次任务启动全新临时窗口，不保留历史记录，不占用 Profile 数量。
-                适合高隔离需求场景。
-              </div>
+          <el-radio value="octo_one_time">
+            <div class="browser-radio-title">Octo Browser</div>
+            <div class="browser-radio-desc">
+              每次任务启动全新临时窗口，不保留历史记录，不占用 Profile 数量。
+              适合高隔离需求场景。
             </div>
           </el-radio>
         </el-radio-group>
@@ -85,19 +77,9 @@
               show-password
             />
           </el-form-item>
-          <el-form-item label="最大 Profile 数">
-            <el-input-number v-model="switchForm.adspower.max_profiles" :min="1" :max="100" />
-          </el-form-item>
           <el-form-item label="启动超时 (秒)">
-            <el-input-number v-model="switchForm.adspower.launch_timeout" :min="10" :max="300" />
-          </el-form-item>
-          <el-form-item label="默认清理缓存">
-            <el-switch v-model="switchForm.adspower.delete_cache" />
-            <div class="form-hint">关闭后浏览器将保留上次会话的缓存和 cookies</div>
-          </el-form-item>
-          <el-form-item label="无头模式">
-            <el-switch v-model="switchForm.adspower.headless" />
-            <div class="form-hint">开启后浏览器将在后台运行，无可视化窗口</div>
+            <el-input-number v-model="switchForm.adspower.launch_timeout" :min="10" :max="600" />
+            <div class="form-hint">浏览器启动超时时间，超时后弹出详细错误提示并记录日志</div>
           </el-form-item>
         </el-form>
 
@@ -107,34 +89,19 @@
             <el-input v-model="switchForm.octo.api_url" placeholder="http://localhost:58888" />
             <div class="form-hint">Octo 桌面客户端的本地 API 地址，客户端需保持运行</div>
           </el-form-item>
-          <el-form-item label="账号邮箱" required>
-            <el-input v-model="switchForm.octo.email" placeholder="your@email.com" />
+          <el-form-item label="启动超时 (秒)">
+            <el-input-number v-model="switchForm.octo.launch_timeout" :min="10" :max="600" />
+            <div class="form-hint">浏览器启动超时时间，超时后弹出详细错误提示并记录日志</div>
           </el-form-item>
-          <el-form-item label="API Token" required>
+          <el-form-item label="启动页 URL">
             <el-input
-              v-model="switchForm.octo.api_token"
-              type="password"
-              placeholder="在 Octo 控制台获取"
-              show-password
+              v-model="switchForm.octo.start_page"
+              placeholder="https://ipinfo.io/json"
             />
             <div class="form-hint">
-              登录 <a href="https://octobrowser.net/client.php" target="_blank" style="color: #409eff;">Octo 控制台</a>
-              → API → 获取 Token
+              浏览器启动后默认打开的页面，留空则直接打开任务链接。
+              默认为 <code>https://ipinfo.io/json</code>（检测 IP / 代理归属地）
             </div>
-          </el-form-item>
-          <el-form-item label="国家代理策略">
-            <el-select v-model="switchForm.octo.country_strategy" style="width: 100%;">
-              <el-option value="ip" label="跟随 IP（根据代理自动设置）" />
-              <el-option value="custom" label="自定义（advanced）" />
-            </el-select>
-            <div class="form-hint">语言、时区、地理位置默认跟随代理 IP 自动匹配</div>
-          </el-form-item>
-          <el-form-item label="无头模式">
-            <el-switch v-model="switchForm.octo.headless" />
-          </el-form-item>
-          <el-form-item label="无头模式">
-            <el-switch v-model="switchForm.octo.debug_port" />
-            <div class="form-hint">开启后返回 debug_port，用于自动化调试</div>
           </el-form-item>
         </el-form>
       </div>
@@ -177,7 +144,7 @@
         >
           <template #sub-title>
             <div style="color: #606266; font-size: 14px; line-height: 1.8;">
-              <div>即将切换为 <strong>{{ switchForm.provider === 'adspower' ? 'AdsPower Browser' : 'Octo（一次性）' }}</strong></div>
+              <div>即将切换为 <strong>{{ switchForm.provider === 'adspower' ? 'AdsPower Browser' : 'Octo Browser' }}</strong></div>
               <div style="margin-top: 6px;">
                 切换后，新启动的任务将使用新的浏览器。<br />
                 历史运行记录不受影响。
@@ -233,107 +200,101 @@
       </template>
     </el-dialog>
 
-    <!-- 2. AdsPower Browser 配置（保留原有功能） -->
-    <el-card>
+    <!-- 3. 阿里百炼大模型配置 -->
+    <el-card style="margin-top: 16px;">
       <template #header>
         <div class="card-header">
-          <span>AdsPower Browser 配置</span>
-          <el-button @click="toggleEdit('adspower')">{{ editing.adspower ? '取消' : '编辑' }}</el-button>
+          <span>阿里百炼大模型配置</span>
+          <el-button @click="toggleEdit('dashscope')">{{ editing.dashscope ? '取消' : '编辑' }}</el-button>
         </div>
       </template>
-      <div v-if="!editing.adspower">
+      <div v-if="!editing.dashscope">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="API 地址">{{ settings.adspower?.api_url || 'http://localhost:50325' }}</el-descriptions-item>
-          <el-descriptions-item label="分组密钥">{{ settings.adspower?.api_key ? '********' : '未配置' }}</el-descriptions-item>
-          <el-descriptions-item label="最大 Profile 数">{{ settings.adspower?.max_profiles || 20 }}</el-descriptions-item>
-          <el-descriptions-item label="启动超时">{{ settings.adspower?.launch_timeout || 120 }} 秒</el-descriptions-item>
+          <el-descriptions-item label="API 地址">{{ settings.dashscope?.api_url || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="API Key">{{ settings.dashscope?.api_key_masked || (settings.dashscope?.api_key ? '********' : '未配置') }}</el-descriptions-item>
+          <el-descriptions-item label="VLM 模型（视觉）">{{ settings.dashscope?.vlm_model || 'qwen3.5-plus' }}</el-descriptions-item>
+          <el-descriptions-item label="LLM 模型（画像）">{{ settings.dashscope?.llm_model || 'deepseek-v3.2' }}</el-descriptions-item>
         </el-descriptions>
-        <div style="margin-top: 16px;">
-          <el-button type="primary" @click="testAdsPowerConnection" :loading="testing.adspower">检查连接</el-button>
-          <el-tag v-if="adspowerStatus.text" :type="adspowerStatus.type" style="margin-left: 12px;">{{ adspowerStatus.text }}</el-tag>
-        </div>
       </div>
-      <el-form v-else :model="forms.adspower" label-width="150px">
+      <el-form v-else :model="forms.dashscope" label-width="160px">
         <el-form-item label="API 地址">
-          <el-input v-model="forms.adspower.api_url" placeholder="http://localhost:50325" />
-          <div class="form-hint">AdsPower Browser 的 Local API 地址，确保服务已启动</div>
+          <el-input v-model="forms.dashscope.api_url" />
         </el-form-item>
-        <el-form-item label="分组密钥">
-          <el-input v-model="forms.adspower.api_key" type="password" placeholder="输入分组密钥（可选）" show-password />
-          <div class="form-hint">AdsPower Browser 分组密钥，不填则不使用认证</div>
+        <el-form-item label="API Key">
+          <el-input v-model="forms.dashscope.api_key" type="password" placeholder="输入新的 API Key 以更新" show-password />
+          <div class="form-hint">留空则保持原密码</div>
         </el-form-item>
-        <el-form-item label="最大 Profile 数">
-          <el-input-number v-model="forms.adspower.max_profiles" :min="1" :max="100" />
+        <el-form-item label="VLM 模型（视觉）">
+          <el-input v-model="forms.dashscope.vlm_model" placeholder="qwen3.5-plus" />
+          <div class="form-hint">需要一个支持视觉理解的大模型</div>
         </el-form-item>
-        <el-form-item label="启动超时 (秒)">
-          <el-input-number v-model="forms.adspower.launch_timeout" :min="10" :max="300" />
+        <el-form-item label="LLM 模型（画像）">
+          <el-input v-model="forms.dashscope.llm_model" placeholder="deepseek-v3.2" />
+          <div class="form-hint">多模态或者大语言模型均可</div>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="saveAdsPowerSettings" :loading="saving.adspower">保存</el-button>
+          <el-button type="primary" @click="saveDashscopeSettings" :loading="saving.dashscope">保存</el-button>
         </el-form-item>
       </el-form>
     </el-card>
 
-    <!-- 3. VLM 配置 -->
+    <!-- 4. 上游代理设置 -->
     <el-card style="margin-top: 16px;">
       <template #header>
         <div class="card-header">
-          <span>VLM 配置 (阿里百炼)</span>
-          <el-button @click="toggleEdit('vlm')">{{ editing.vlm ? '取消' : '编辑' }}</el-button>
+          <span>上游代理设置（第一层代理）</span>
+          <el-button @click="toggleEdit('upstream_proxy')">{{ editing.upstream_proxy ? '取消' : '编辑' }}</el-button>
         </div>
       </template>
-      <div v-if="!editing.vlm">
+      <div v-if="!editing.upstream_proxy">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="API 地址">{{ settings.vlm?.api_url || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="API Key">{{ settings.vlm?.api_key_masked || (settings.vlm?.api_key ? '********' : '未配置') }}</el-descriptions-item>
-          <el-descriptions-item label="模型">{{ settings.vlm?.model || 'qwen3.5-plus' }}</el-descriptions-item>
+          <el-descriptions-item label="启用状态">
+            <el-tag :type="settings.upstream_proxy?.enabled ? 'success' : 'info'">
+              {{ settings.upstream_proxy?.enabled ? '已启用' : '已禁用' }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="协议">{{ settings.upstream_proxy?.protocol || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="代理地址">{{ settings.upstream_proxy?.host || '-' }}:{{ settings.upstream_proxy?.port || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="用户名">{{ settings.upstream_proxy?.username || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="密码">{{ settings.upstream_proxy?.password ? '已配置' : '-' }}</el-descriptions-item>
         </el-descriptions>
+        <div class="form-hint" style="margin-top: 12px;">
+          第一层代理用于连接外网/提供商代理。启用后，任务中配置的代理将通过此本地代理进行双层转发。<br/>
+          第二层代理请在「代理管理」中配置，并在任务中选择使用。
+        </div>
       </div>
-      <el-form v-else :model="forms.vlm" label-width="150px">
-        <el-form-item label="API 地址">
-          <el-input v-model="forms.vlm.api_url" />
+      <el-form v-else :model="forms.upstream_proxy" label-width="150px">
+        <el-form-item label="启用上游代理">
+          <el-switch v-model="forms.upstream_proxy.enabled" />
+          <div class="form-hint">启用后，任务代理流量将通过此本地代理进行双层转发</div>
         </el-form-item>
-        <el-form-item label="API Key">
-          <el-input v-model="forms.vlm.api_key" type="password" placeholder="输入新的 API Key 以更新" show-password />
-          <div class="form-hint">留空则保持原密码</div>
-        </el-form-item>
-        <el-form-item label="模型名称">
-          <el-input v-model="forms.vlm.model" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="saveVlmSettings" :loading="saving.vlm">保存</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
 
-    <!-- 4. LLM 配置 -->
-    <el-card style="margin-top: 16px;">
-      <template #header>
-        <div class="card-header">
-          <span>LLM 配置 (阿里百炼 - 画像生成)</span>
-          <el-button @click="toggleEdit('llm')">{{ editing.llm ? '取消' : '编辑' }}</el-button>
-        </div>
-      </template>
-      <div v-if="!editing.llm">
-        <el-descriptions :column="2" border>
-          <el-descriptions-item label="API 地址">{{ settings.llm?.api_url || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="API Key">{{ settings.llm?.api_key_masked || (settings.llm?.api_key ? '********' : '未配置') }}</el-descriptions-item>
-          <el-descriptions-item label="模型">{{ settings.llm?.model || 'deepseek-v3.2' }}</el-descriptions-item>
-        </el-descriptions>
-      </div>
-      <el-form v-else :model="forms.llm" label-width="150px">
-        <el-form-item label="API 地址">
-          <el-input v-model="forms.llm.api_url" />
+        <el-form-item label="协议类型">
+          <el-select v-model="forms.upstream_proxy.protocol" style="width: 100%">
+            <el-option label="SOCKS5" value="socks5" />
+          </el-select>
+          <div class="form-hint">目前仅支持 SOCKS5 协议</div>
         </el-form-item>
-        <el-form-item label="API Key">
-          <el-input v-model="forms.llm.api_key" type="password" placeholder="输入新的 API Key 以更新" show-password />
-          <div class="form-hint">留空则保持原密码</div>
+        <el-form-item label="代理地址">
+          <el-input v-model="forms.upstream_proxy.host" placeholder="如：127.0.0.1" />
+          <div class="form-hint">本地代理地址，用于连接外网/提供商代理</div>
         </el-form-item>
-        <el-form-item label="模型名称">
-          <el-input v-model="forms.llm.model" />
+        <el-form-item label="代理端口">
+          <el-input-number v-model="forms.upstream_proxy.port" :min="1" :max="65535" />
+          <div class="form-hint">通常为 1080</div>
         </el-form-item>
+        <el-form-item label="用户名">
+          <el-input v-model="forms.upstream_proxy.username" placeholder="可选" />
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input v-model="forms.upstream_proxy.password" type="password" placeholder="可选" show-password />
+        </el-form-item>
+
         <el-form-item>
-          <el-button type="primary" @click="saveLlmSettings" :loading="saving.llm">保存</el-button>
+          <el-button type="primary" @click="saveUpstreamProxySettings" :loading="saving.upstream_proxy">保存</el-button>
+          <el-button @click="testUpstreamProxy" :loading="testing.upstream_proxy" style="margin-left: 8px;">
+            测试连接
+          </el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -405,18 +366,17 @@ import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../utils/api.js'
 
-const settings = ref({ active_browser: {}, adspower: {}, vlm: {}, llm: {}, app: {} })
-const editing = reactive({ adspower: false, vlm: false, llm: false, app: false })
-const saving = reactive({ adspower: false, vlm: false, llm: false, app: false })
+const settings = ref({ active_browser: {}, dashscope: {}, app: {}, upstream_proxy: {} })
+const editing = reactive({ dashscope: false, app: false, upstream_proxy: false })
+const saving = reactive({ dashscope: false, app: false, upstream_proxy: false })
 const restarting = ref(false)
-const testing = reactive({ adspower: false, browser: false })
-const adspowerStatus = ref({ text: '', type: '' })
+const testing = reactive({ browser: false, upstream_proxy: false })
 
 // ── 当前浏览器状态（computed）──────────────────────────────────────────────────
 
 const browserProviderLabel = computed(() => {
   const provider = settings.value.active_browser?.provider
-  if (provider === 'octo_one_time') return 'Octo（一次性）'
+  if (provider === 'octo_one_time') return 'Octo Browser'
   return 'AdsPower'
 })
 const currentProviderTagType = computed(() => {
@@ -442,18 +402,12 @@ const switchForm = reactive({
   adspower: {
     api_url: 'http://localhost:50325',
     api_key: '',
-    max_profiles: 20,
     launch_timeout: 120,
-    delete_cache: true,
-    headless: false,
   },
   octo: {
     api_url: 'http://localhost:58888',
-    email: '',
-    api_token: '',
-    country_strategy: 'ip',
-    headless: false,
-    debug_port: true,
+    launch_timeout: 60,
+    start_page: 'https://ipinfo.io/json',
   },
 })
 
@@ -463,11 +417,7 @@ const canProceedStep = computed(() => {
     if (switchForm.provider === 'adspower') {
       return !!switchForm.adspower.api_url.trim()
     }
-    return !!(
-      switchForm.octo.api_url.trim() &&
-      switchForm.octo.email.trim() &&
-      switchForm.octo.api_token.trim()
-    )
+    return !!switchForm.octo.api_url.trim()
   }
   return true
 })
@@ -480,18 +430,13 @@ const openBrowserSwitchDialog = () => {
     const cfg = current.connection_config || {}
     switchForm.adspower.api_url = cfg.api_url || 'http://localhost:50325'
     switchForm.adspower.api_key = ''
-    switchForm.adspower.max_profiles = cfg.max_profiles || 20
     switchForm.adspower.launch_timeout = cfg.launch_timeout || 120
-    switchForm.adspower.delete_cache = (current.default_launch_config || {}).delete_cache !== false
-    switchForm.adspower.headless = (current.default_launch_config || {}).headless || false
   } else if (current?.provider === 'octo_one_time') {
     const cfg = current.connection_config || {}
+    const launchCfg = current.default_launch_config || {}
     switchForm.octo.api_url = cfg.api_url || 'http://localhost:58888'
-    switchForm.octo.email = cfg.email || ''
-    switchForm.octo.api_token = ''
-    switchForm.octo.country_strategy = cfg.country_strategy || 'ip'
-    switchForm.octo.headless = (current.default_launch_config || {}).headless || false
-    switchForm.octo.debug_port = (current.default_launch_config || {}).debug_port !== false
+    switchForm.octo.launch_timeout = cfg.launch_timeout || 60
+    switchForm.octo.start_page = launchCfg.start_page || 'https://ipinfo.io/json'
   }
   switchStep.value = 1
   testResult.value = null
@@ -511,28 +456,22 @@ const buildConnectionConfig = () => {
     return {
       api_url: switchForm.adspower.api_url,
       api_key: switchForm.adspower.api_key || '',
-      max_profiles: switchForm.adspower.max_profiles,
       launch_timeout: switchForm.adspower.launch_timeout,
     }
   }
   return {
     api_url: switchForm.octo.api_url,
-    email: switchForm.octo.email,
-    api_token: switchForm.octo.api_token.startsWith('*') ? '' : switchForm.octo.api_token,
-    country_strategy: switchForm.octo.country_strategy,
+    launch_timeout: switchForm.octo.launch_timeout,
   }
 }
 
 const buildDefaultLaunchConfig = () => {
   if (switchForm.provider === 'adspower') {
-    return {
-      delete_cache: switchForm.adspower.delete_cache,
-      headless: switchForm.adspower.headless,
-    }
+    return {}
   }
   return {
-    headless: switchForm.octo.headless,
-    debug_port: switchForm.octo.debug_port,
+    debug_port: true,
+    start_page: switchForm.octo.start_page || '',
   }
 }
 
@@ -552,8 +491,8 @@ const testNewBrowserConnection = async () => {
       ok: data.ok || false,
       message: data.message || (data.ok ? '连接成功' : '连接失败'),
       details: switchForm.provider === 'adspower'
-        ? 'AdsPower 服务响应正常'
-        : 'Octo 桌面客户端已连接',
+        ? `AdsPower 服务响应正常，超时时间：${switchForm.adspower.launch_timeout}秒`
+        : `Octo 桌面客户端已连接，超时时间：${switchForm.octo.launch_timeout}秒`,
     }
   } catch (err) {
     testResult.value = {
@@ -578,8 +517,8 @@ const confirmBrowserSwitch = async () => {
       },
     })
     const data = resp.data || {}
-    if (!data.success) {
-      ElMessage.error(data.message || '切换失败')
+    if (!resp.success) {
+      ElMessage.error(data.message || resp.message || '切换失败')
       return
     }
     ElMessage.success('浏览器切换成功')
@@ -595,20 +534,30 @@ const confirmBrowserSwitch = async () => {
 // ── 其他设置相关 ──────────────────────────────────────────────────────────────
 
 const forms = reactive({
-  adspower: { api_url: 'http://localhost:50325', api_key: '', max_profiles: 20, launch_timeout: 120 },
-  vlm: { api_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', api_key: '', model: 'qwen3.5-plus' },
-  llm: { api_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', api_key: '', model: 'deepseek-v3.2' },
+  dashscope: {
+    api_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    api_key: '',
+    vlm_model: 'qwen3.5-plus',
+    llm_model: 'deepseek-v3.2',
+  },
   app: { http_port: 7898, log_level: 'INFO', max_concurrent_browsers: 5, browser_launch_delay: 2 },
+  upstream_proxy: {
+    enabled: false,
+    protocol: 'socks5',
+    host: '127.0.0.1',
+    port: 1080,
+    username: '',
+    password: '',
+  },
 })
 
 const loadSettings = async () => {
   try {
     const response = await api('/settings')
     settings.value = response.data || {}
-    if (settings.value.adspower) Object.assign(forms.adspower, settings.value.adspower)
-    if (settings.value.vlm) Object.assign(forms.vlm, settings.value.vlm)
-    if (settings.value.llm) Object.assign(forms.llm, settings.value.llm)
+    if (settings.value.dashscope) Object.assign(forms.dashscope, settings.value.dashscope)
     if (settings.value.app) Object.assign(forms.app, settings.value.app)
+    if (settings.value.upstream_proxy) Object.assign(forms.upstream_proxy, settings.value.upstream_proxy)
   } catch (error) {
     ElMessage.error('加载设置失败: ' + error.message)
   }
@@ -621,88 +570,25 @@ const toggleEdit = (section) => {
   }
 }
 
-const testAdsPowerConnection = async () => {
-  testing.adspower = true
-  adspowerStatus.value = { text: '检查中...', type: 'info' }
+const saveDashscopeSettings = async () => {
+  saving.dashscope = true
   try {
-    const response = await api('/settings/adspower/test', { method: 'POST' })
-    if (response.data?.connected) {
-      adspowerStatus.value = { text: '✓ 已连接', type: 'success' }
-    } else {
-      adspowerStatus.value = { text: '✗ ' + (response.data?.message || '连接失败'), type: 'danger' }
-    }
-  } catch (error) {
-    adspowerStatus.value = { text: '✗ 连接失败', type: 'danger' }
-  } finally {
-    testing.adspower = false
-  }
-}
-
-const saveAdsPowerSettings = async () => {
-  saving.adspower = true
-  try {
-    const payload = {
-      api_url: forms.adspower.api_url,
-      max_profiles: forms.adspower.max_profiles,
-      launch_timeout: forms.adspower.launch_timeout,
-    }
-    const newKey = forms.adspower.api_key.trim()
-    if (newKey && !newKey.startsWith('*')) {
-      payload.api_key = newKey
-    }
-    await api('/settings/adspower', {
-      method: 'PUT',
-      _body: payload,
-    })
-    ElMessage.success('AdsPower Browser 配置已保存')
-    editing.adspower = false
-    loadSettings()
-  } catch (error) {
-    ElMessage.error('保存失败: ' + error.message)
-  } finally {
-    saving.adspower = false
-  }
-}
-
-const saveVlmSettings = async () => {
-  saving.vlm = true
-  try {
-    await api('/settings/vlm', {
+    await api('/settings/dashscope', {
       method: 'PUT',
       _body: {
-        api_url: forms.vlm.api_url,
-        api_key: forms.vlm.api_key || settings.value.vlm?.api_key,
-        model: forms.vlm.model,
+        api_url: forms.dashscope.api_url,
+        api_key: forms.dashscope.api_key || settings.value.dashscope?.api_key,
+        vlm_model: forms.dashscope.vlm_model,
+        llm_model: forms.dashscope.llm_model,
       },
     })
-    ElMessage.success('VLM 配置已保存')
-    editing.vlm = false
+    ElMessage.success('阿里百炼配置已保存')
+    editing.dashscope = false
     loadSettings()
   } catch (error) {
     ElMessage.error('保存失败: ' + error.message)
   } finally {
-    saving.vlm = false
-  }
-}
-
-const saveLlmSettings = async () => {
-  saving.llm = true
-  try {
-    await api('/settings/llm', {
-      method: 'PUT',
-      _body: {
-        api_url: forms.llm.api_url,
-        api_key: forms.llm.api_key || settings.value.llm?.api_key,
-        model: forms.llm.model,
-      },
-    })
-    ElMessage.success('LLM 配置已保存')
-    editing.llm = false
-    loadSettings()
-  } catch (error) {
-    ElMessage.error('保存失败: ' + error.message)
-  } finally {
-    saving.llm = false
+    saving.dashscope = false
   }
 }
 
@@ -725,6 +611,49 @@ const saveAppSettings = async () => {
     ElMessage.error('保存失败: ' + error.message)
   } finally {
     saving.app = false
+  }
+}
+
+const saveUpstreamProxySettings = async () => {
+  saving.upstream_proxy = true
+  try {
+    await api('/settings/upstream-proxy', {
+      method: 'PUT',
+      _body: {
+        enabled: forms.upstream_proxy.enabled,
+        protocol: forms.upstream_proxy.protocol,
+        host: forms.upstream_proxy.host,
+        port: forms.upstream_proxy.port,
+        username: forms.upstream_proxy.username,
+        password: forms.upstream_proxy.password,
+      },
+    })
+    ElMessage.success('上游代理配置已保存')
+    editing.upstream_proxy = false
+    loadSettings()
+  } catch (error) {
+    ElMessage.error('保存失败: ' + error.message)
+  } finally {
+    saving.upstream_proxy = false
+  }
+}
+
+const testUpstreamProxy = async () => {
+  testing.upstream_proxy = true
+  try {
+    const resp = await api('/settings/upstream-proxy/test', {
+      method: 'POST',
+    })
+    const data = resp.data || {}
+    if (data.connected) {
+      ElMessage.success(`上游代理连接成功！出口IP: ${data.exit_ip}`)
+    } else {
+      ElMessage.error(`上游代理连接失败: ${data.message}`)
+    }
+  } catch (error) {
+    ElMessage.error('测试失败: ' + error.message)
+  } finally {
+    testing.upstream_proxy = false
   }
 }
 
@@ -787,5 +716,57 @@ onMounted(() => {
   color: #909399;
   line-height: 1.5;
   margin-top: 4px;
+}
+
+.browser-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.browser-radio-group :deep(.el-radio) {
+  display: flex;
+  align-items: flex-start;
+  height: auto;
+  padding: 12px 16px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  width: 100%;
+  margin: 0;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.browser-radio-group :deep(.el-radio:hover) {
+  border-color: #409eff;
+  background-color: #f0f7ff;
+}
+
+.browser-radio-group :deep(.el-radio.is-checked) {
+  border-color: #409eff;
+  background-color: #f0f7ff;
+}
+
+.browser-radio-group :deep(.el-radio__label) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+
+.browser-radio-group :deep(.el-radio__label .browser-radio-title) {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.browser-radio-group :deep(.el-radio__label .browser-radio-desc) {
+  color: #909399;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: normal;
+  word-break: break-word;
 }
 </style>

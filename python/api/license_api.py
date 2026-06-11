@@ -87,8 +87,7 @@ async def activate_license(request: ActivateRequest):
     - **days_remaining**: 剩余天数
     - **error**: 错误码 (激活失败时返回)
     """
-    import logging
-    logger = logging.getLogger("license_api.activate")
+    from loguru import logger
     logger.info(f"[激活请求] license_key={request.license_key[:10]}... client_version={request.client_version}")
 
     loop = asyncio.get_running_loop()

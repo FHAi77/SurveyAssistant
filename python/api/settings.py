@@ -52,6 +52,14 @@ DEFAULT_CONFIG = {
         "max_concurrent_browsers": 5,
         "browser_launch_delay": 2,
     },
+    "upstream_proxy": {
+        "enabled": False,
+        "protocol": "socks5",
+        "host": "127.0.0.1",
+        "port": 1080,
+        "username": "",
+        "password": "",
+    },
 }
 
 
@@ -101,6 +109,18 @@ async def get_settings_db():
                 pass
 
         result["active_browser"] = await get_active_browser_config()
+
+        # 合并 vlm + llm 为 dashscope 视图（前端统一展示）
+        vlm = result.get("vlm", {})
+        llm = result.get("llm", {})
+        combined_key = vlm.get("api_key") or llm.get("api_key") or ""
+        result["dashscope"] = {
+            "api_url": vlm.get("api_url") or llm.get("api_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "api_key": combined_key,
+            "api_key_masked": _mask_api_key(combined_key) if combined_key else "",
+            "vlm_model": vlm.get("model", "qwen3.5-plus"),
+            "llm_model": llm.get("model", "deepseek-v3.2"),
+        }
 
         if result.get("vlm", {}).get("api_key"):
             result["vlm"]["api_key_masked"] = _mask_api_key(result["vlm"]["api_key"])
@@ -187,7 +207,7 @@ async def get_supported_browser_providers():
     """获取支持的浏览器 provider 列表"""
     items = [
         {"value": "adspower", "label": "AdsPower", "enabled": True},
-        {"value": "octo_one_time", "label": "Octo（一次性）", "enabled": True},
+        {"value": "octo_one_time", "label": "Octo Browser", "enabled": True},
     ]
     return {"success": True, "data": {"items": items, "values": sorted(SUPPORTED_BROWSER_PROVIDERS)}}
 
@@ -264,6 +284,55 @@ async def save_llm_settings(llm: Dict[str, Any]):
     return {"success": True, "message": "LLM 配置已保存"}
 
 
+@router.get("/dashscope")
+async def get_dashscope_settings():
+    """获取阿里百炼统一配置（合并 VLM + LLM）"""
+    config = await get_settings_db()
+    vlm = config.get("vlm", DEFAULT_CONFIG["vlm"])
+    llm = config.get("llm", DEFAULT_CONFIG["llm"])
+    api_key_masked = _mask_api_key(vlm.get("api_key") or llm.get("api_key") or "")
+    return {
+        "success": True,
+        "data": {
+            "api_url": vlm.get("api_url") or llm.get("api_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "api_key": api_key_masked,
+            "api_key_masked": api_key_masked,
+            "vlm_model": vlm.get("model", "qwen3.5-plus"),
+            "llm_model": llm.get("model", "deepseek-v3.2"),
+        },
+    }
+
+
+@router.put("/dashscope")
+async def save_dashscope_settings(body: Dict[str, Any]):
+    """
+    保存阿里百炼统一配置：vlm_model 和 llm_model 分别写入 vlm / llm DB 键，
+    api_url 和 api_key 同步写入两者。
+    """
+    api_url = body.get("api_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key = body.get("api_key") or ""
+    vlm_model = body.get("vlm_model") or "qwen3.5-plus"
+    llm_model = body.get("llm_model") or "deepseek-v3.2"
+
+    vlm_payload = {
+        "provider": "aliyun",
+        "api_url": api_url,
+        "api_key": api_key,
+        "model": vlm_model,
+        "timeout": 60,
+    }
+    llm_payload = {
+        "provider": "aliyun",
+        "api_url": api_url,
+        "api_key": api_key,
+        "model": llm_model,
+        "timeout": 30,
+    }
+    await set_setting("vlm", vlm_payload)
+    await set_setting("llm", llm_payload)
+    return {"success": True, "message": "阿里百炼配置已保存"}
+
+
 @router.get("/app")
 async def get_app_settings():
     """获取应用设置"""
@@ -276,3 +345,42 @@ async def save_app_settings(app: Dict[str, Any]):
     """保存应用设置"""
     await set_setting("app", app)
     return {"success": True, "message": "应用设置已保存"}
+
+
+@router.get("/upstream-proxy")
+async def get_upstream_proxy_settings():
+    """获取上游代理配置（第一层代理）"""
+    config = await get_settings_db()
+    upstream_proxy = config.get("upstream_proxy", DEFAULT_CONFIG["upstream_proxy"])
+    
+    # 隐藏密码
+    if upstream_proxy.get("password"):
+        upstream_proxy["password"] = "********"
+    
+    return {"success": True, "data": upstream_proxy}
+
+
+@router.put("/upstream-proxy")
+async def save_upstream_proxy_settings(upstream_proxy: Dict[str, Any]):
+    """保存上游代理配置（第一层代理）"""
+    # 验证必填字段
+    if upstream_proxy.get("enabled"):
+        if not upstream_proxy.get("host"):
+            return {"success": False, "message": "启用上游代理时，主机地址不能为空"}
+        if not upstream_proxy.get("port"):
+            return {"success": False, "message": "启用上游代理时，端口不能为空"}
+    
+    await set_setting("upstream_proxy", upstream_proxy)
+    return {"success": True, "message": "上游代理配置已保存"}
+
+
+@router.post("/upstream-proxy/test")
+async def test_upstream_proxy_connection():
+    """测试上游代理连接（第一层代理）"""
+    config = await get_settings_db()
+    upstream_proxy = config.get("upstream_proxy", DEFAULT_CONFIG["upstream_proxy"])
+    
+    from core.proxy import test_first_layer_connection
+    
+    result = await test_first_layer_connection(upstream_proxy)
+    return {"success": True, "data": result}

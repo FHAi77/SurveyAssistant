@@ -20,7 +20,6 @@ class TaskCreate(BaseModel):
     proxy_id: Optional[int] = Field(default=None, description="关联的代理ID")
     os_type: str = Field(default="", description="OS type: Windows/Mac OS X/Android/iOS/Linux")
     task_prompt: str = Field(default="", description="任务 Prompt（画像要求和答题策略）")
-    enable_automation: int = Field(default=1, description="是否启用自动化（1=启用，0=禁用）")
     enable_vision_cache: int = Field(default=1, description="是否启用 VLM 缓存（1=启用，0=禁用）")
     auto_stop_keywords: str = Field(default="", description="自动停止关键词（用|分隔）")
 
@@ -41,7 +40,6 @@ class TaskUpdate(BaseModel):
     os_type: Optional[str] = Field(default=None)
     task_prompt: Optional[str] = Field(default=None)
     auto_stop_keywords: Optional[str] = Field(default=None)
-    enable_automation: Optional[int] = Field(default=None)
 
 
 class TaskStartRequest(BaseModel):
@@ -59,6 +57,7 @@ class BrowserInfo(BaseModel):
     started_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None
     ws_endpoint: Optional[str] = None
+    automation_enabled: int = Field(default=1, description="该窗口是否启用自动化（1=启用，0=禁用）")
 
 
 class TaskResponse(BaseModel):

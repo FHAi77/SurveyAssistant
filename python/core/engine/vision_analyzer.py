@@ -7,21 +7,12 @@
 - 支持 MD5 缓存，避免重复调用
 - 返回控件列表 + 归一化坐标 [0,1000]
 """
-import base64
-import hashlib
-import json
-import logging
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
-from core.engine.prompt_manager import render_prompt
-from core.engine.screenshot_processor import capture_and_process_screenshot
 from core.vlm.client import VLMClient
-
-logger = logging.getLogger(__name__)
 
 # 全局内存缓存
 _memory_cache: Dict[str, Dict[str, Any]] = {}

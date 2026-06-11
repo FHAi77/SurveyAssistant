@@ -9,18 +9,16 @@
 from datetime import datetime
 from typing import Optional
 import asyncio
-import logging
+import aiosqlite
 from fastapi import APIRouter, HTTPException, Query, Depends
 
-from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse
+from loguru import logger
 from core.database import get_db
-from core.adspower.manager import adspower_manager
-from core.browser.browser_manager import BrowserProviderError, browser_manager
-from core.engine.window_manager import get_window_manager
 from core.license import license_client
-import aiosqlite
-
-logger = logging.getLogger(__name__)
+from core.browser.browser_manager import browser_manager
+from core.adspower.manager import adspower_manager
+from core.engine.window_manager import get_window_manager
+from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse, TaskStartRequest, BrowserInfo
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -48,7 +46,7 @@ async def get_tasks(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
                t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
-               t.task_prompt, t.auto_stop_keywords, t.enable_automation,
+               t.task_prompt, t.auto_stop_keywords,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -89,8 +87,7 @@ async def get_tasks(
                 "updated_at": row[11],
                 "task_prompt": row[12] or "",
                 "auto_stop_keywords": row[13] or "",
-                "enable_automation": row[14],
-                "proxy_name": row[15],
+                "proxy_name": row[14],
                 "total_windows": total_windows,
                 "running_windows": running_windows,
                 "browser_provider": active_provider,
@@ -124,11 +121,11 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
     cursor = await db.execute(
         """
         INSERT INTO tasks (name, url, count, country, proxy_id, os_type, status,
-                           task_prompt, enable_automation, enable_vision_cache, auto_stop_keywords)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           task_prompt, enable_vision_cache, auto_stop_keywords)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (task.name, task.url, task.count, task.country, task.proxy_id, task.os_type, 'pending',
-         task.task_prompt, task.enable_automation, task.enable_vision_cache, task.auto_stop_keywords)
+         task.task_prompt, task.enable_vision_cache, task.auto_stop_keywords)
     )
     task_id = cursor.lastrowid
     await db.commit()
@@ -180,7 +177,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
                t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
-               t.task_prompt, t.auto_stop_keywords, t.enable_automation,
+               t.task_prompt, t.auto_stop_keywords,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -196,13 +193,14 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
         active_provider = await browser_manager.get_active_provider()
         browsers = []
         async with db.execute(
-            """
-            SELECT id, profile_uuid, status, started_at, closed_at, ws_endpoint,
-                   automation_status, current_state, human_intervention_count
-            FROM browsers WHERE task_id = ?
-            """,
-            (task_id,)
-        ) as browser_cursor:
+                """
+                SELECT id, profile_uuid, status, started_at, closed_at, ws_endpoint,
+                       automation_status, current_state, human_intervention_count,
+                       automation_enabled
+                FROM browsers WHERE task_id = ?
+                """,
+                (task_id,)
+            ) as browser_cursor:
             async for browser_row in browser_cursor:
                 browsers.append({
                     "id": browser_row[0],
@@ -214,6 +212,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                     "automation_status": browser_row[6] or "idle",
                     "current_state": browser_row[7] or "",
                     "human_intervention_count": browser_row[8] or 0,
+                    "automation_enabled": browser_row[9] if browser_row[9] is not None else 1,
                 })
 
         # 计算运行中和总数
@@ -236,8 +235,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                 "updated_at": row[11],
                 "task_prompt": row[12] or "",
                 "auto_stop_keywords": row[13] or "",
-                "enable_automation": row[14],
-                "proxy_name": row[15],
+                "proxy_name": row[14],
                 "total_windows": len(browsers),
                 "running_windows": running_windows,
                 "browser_provider": active_provider,
@@ -282,9 +280,6 @@ async def update_task(task_id: int, task: TaskUpdate, db: aiosqlite.Connection =
     if task.auto_stop_keywords is not None:
         updates.append("auto_stop_keywords = ?")
         params.append(task.auto_stop_keywords)
-    if task.enable_automation is not None:
-        updates.append("enable_automation = ?")
-        params.append(task.enable_automation)
 
     if updates:
         updates.append("updated_at = CURRENT_TIMESTAMP")
@@ -366,54 +361,89 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     proxy_password = proxy_config.password
     proxyid = proxy_config.adspower_proxy_id
 
-    # 查 AdsPower 中所有 Profile 列表
-    all_profiles = await adspower_manager.get_all_profiles()
-    all_profile_ids = {p.get("profile_id") for p in all_profiles if p.get("profile_id")}
-    # 查 DB 中该 task 的空闲窗口（状态非 running 且有 profile_uuid）
-    idle_records = []
-    async with db.execute(
-        """
-        SELECT id, profile_uuid FROM browsers
-        WHERE task_id = ? AND status != 'running' AND profile_uuid IS NOT NULL AND profile_uuid != ''
-        """,
-        (task_id,)
-    ) as cursor:
-        async for row in cursor:
-            idle_records.append({"id": row[0], "profile_uuid": row[1]})
+    # 获取当前 active provider
+    active_config = await browser_manager.get_active_config()
+    provider = active_config.get("provider", "adspower")
+    active_conn_cfg = active_config.get("connection_config") or {}
+    active_launch_cfg = active_config.get("default_launch_config") or {}
 
-    logger.info(
-        f"[start_task {task_id}] DB idle records: {idle_records}, "
-        f"AdsPower profiles ({len(all_profile_ids)}): {all_profile_ids}"
-    )
+    reused, failed_reuse, created, failed_new = [], [], [], []
 
-    # 复用：仅复用 DB 中该任务的 idle 记录，最多复用 count 个
-    reuse_list = [
-        r for r in idle_records
-        if r["profile_uuid"] in all_profile_ids
-    ][:count]
+    if provider == "adspower":
+        # ── AdsPower 路径 ──────────────────────────────────────────────────────
+        all_profiles = await adspower_manager.get_all_profiles()
+        all_profile_ids = {p.get("profile_id") for p in all_profiles if p.get("profile_id")}
 
-    # 从 AdsPower 中选未在本任务使用过的 profile 复用（UA 不匹配时由 _rebuild_profile_for_os 自动重建）
-    # 必须排除该任务所有已有的 profile（包括 running），否则第二次点击仍会选中正在运行的 profile
-    db_task_profile_ids = set()
-    async with db.execute(
-        "SELECT profile_uuid FROM browsers WHERE task_id = ? AND profile_uuid IS NOT NULL AND profile_uuid != ''",
-        (task_id,)
-    ) as cursor:
-        async for row in cursor:
-            db_task_profile_ids.add(row[0])
+        # 查 DB 中该 task 的空闲窗口（状态非 running 且有 profile_uuid）
+        idle_records = []
+        async with db.execute(
+            """
+            SELECT id, profile_uuid FROM browsers
+            WHERE task_id = ? AND status != 'running' AND profile_uuid IS NOT NULL AND profile_uuid != ''
+            """,
+            (task_id,)
+        ) as cursor:
+            async for row in cursor:
+                idle_records.append({"id": row[0], "profile_uuid": row[1]})
 
-    reuse_from_existing = [
-        p for p in all_profiles
-        if p.get("profile_id") and p["profile_id"] not in db_task_profile_ids
-    ]
+        logger.info(
+            f"[start_task {task_id}] DB idle records: {idle_records}, "
+            f"AdsPower profiles ({len(all_profile_ids)}): {all_profile_ids}"
+        )
 
-    remaining = max(count - len(reuse_list), 0)
-    reuse_from_existing = reuse_from_existing[:remaining]
-    need_new = max(count - len(reuse_list) - len(reuse_from_existing), 0)
-    logger.info(
-        f"[start_task {task_id}] count={count}, reuse_list={len(reuse_list)}, "
-        f"reuse_from_existing={len(reuse_from_existing)}, need_new={need_new}"
-    )
+        # 复用：仅复用 DB 中该任务的 idle 记录，最多复用 count 个
+        reuse_list = [
+            r for r in idle_records
+            if r["profile_uuid"] in all_profile_ids
+        ][:count]
+
+        # 从 AdsPower 中选未在本任务使用过的 profile 复用
+        db_task_profile_ids = set()
+        async with db.execute(
+            "SELECT profile_uuid FROM browsers WHERE task_id = ? AND profile_uuid IS NOT NULL AND profile_uuid != ''",
+            (task_id,)
+        ) as cursor:
+            async for row in cursor:
+                db_task_profile_ids.add(row[0])
+
+        reuse_from_existing = [
+            p for p in all_profiles
+            if p.get("profile_id") and p["profile_id"] not in db_task_profile_ids
+        ]
+
+        remaining = max(count - len(reuse_list), 0)
+        reuse_from_existing = reuse_from_existing[:remaining]
+        need_new = max(count - len(reuse_list) - len(reuse_from_existing), 0)
+        logger.info(
+            f"[start_task {task_id}] count={count}, reuse_list={len(reuse_list)}, "
+            f"reuse_from_existing={len(reuse_from_existing)}, need_new={need_new}"
+        )
+
+    else:
+        # ── Octo one-time 路径 ─────────────────────────────────────────────────
+        # Octo 不维护持久 profile 列表，仅复用本任务 DB 中有 profile_uuid 的记录
+        all_profile_ids: set = set()
+        idle_records: list = []
+        reuse_list: list = []
+        reuse_from_existing: list = []
+        need_new = count
+        all_profiles: list = []
+
+        async with db.execute(
+            """
+            SELECT id, profile_uuid FROM browsers
+            WHERE task_id = ? AND status != 'running' AND profile_uuid IS NOT NULL AND profile_uuid != ''
+            """,
+            (task_id,)
+        ) as cursor:
+            async for row in cursor:
+                idle_records.append({"id": row[0], "profile_uuid": row[1]})
+
+        logger.info(f"[start_task {task_id}] Octo mode | DB idle records: {idle_records}")
+
+        # Octo 的 profile_uuid 来自之前创建的记录（uuid），直接复用
+        reuse_list = idle_records[:count]
+        need_new = max(count - len(reuse_list), 0)
 
     # 更新任务状态
     await db.execute(
@@ -422,11 +452,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     )
     await db.commit()
 
-    # 复用已有窗口：启动并更新 DB
-    active_config = await browser_manager.get_active_config()
-    active_conn_cfg = active_config.get("connection_config") or {}
-    active_launch_cfg = active_config.get("default_launch_config") or {}
-    reused, failed_reuse, created, failed_new = [], [], [], []
+    # ── 复用已有窗口：启动并更新 DB ──────────────────────────────────────────
     for rec in reuse_list:
         browser_id, profile_id = rec["id"], rec["profile_uuid"]
         try:
@@ -445,14 +471,14 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
             started = datetime.utcnow().isoformat()
             await db.execute(
                 "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
-                (result.status, ws, started, result.profile_id, browser_id)
+                ('running', ws, started, result.profile_id or profile_id, browser_id)
             )
             await db.commit()
-            reused.append({"browser_id": browser_id, "profile_id": result.profile_id, "status": result.status})
+            reused.append({"browser_id": browser_id, "profile_id": result.profile_id, "status": "running"})
         except Exception as e:
             failed_reuse.append({"browser_id": browser_id, "profile_id": profile_id, "reason": str(e)})
 
-    # 复用 AdsPower 中已有的 Profile（DB 中尚无记录）：先建 DB 记录，再启动
+    # ── 复用 AdsPower 中已有的 Profile（仅 AdsPower）：先建 DB 记录，再启动 ──
     for prof in reuse_from_existing:
         profile_id = prof["profile_id"]
         try:
@@ -480,113 +506,144 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
             started = datetime.utcnow().isoformat()
             await db.execute(
                 "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
-                (result.status, ws, started, result.profile_id, db_browser_id)
+                ('running', ws, started, result.profile_id, db_browser_id)
             )
             await db.commit()
-            reused.append({"browser_id": db_browser_id, "profile_id": result.profile_id, "status": result.status})
+            reused.append({"browser_id": db_browser_id, "profile_id": result.profile_id, "status": "running"})
         except Exception as e:
             failed_reuse.append({"profile_id": profile_id, "reason": str(e)})
 
-    # 新建窗口（若已达 AdsPower 上限，改用已有 Profile 复用）
+    # ── 新建窗口 ─────────────────────────────────────────────────────────────
     reused_from_limit, failed_new_from_limit = [], []
     for i in range(max(need_new, 0)):
         profile_name = f"{task_name}_win{i + 1}"
         try:
-            create_result = await adspower_manager.create_profile(
-                name=profile_name,
-                country=country or "US",
-                proxyid=proxyid,
-                os_type=body_os_type or os_type or "",
-                no_proxy=(not bool(proxyid)),
-                remark=f"任务 {task_id} 第 {i + 1} 个窗口",
-            )
-            logger.info(f"[start_task {task_id}] create_result: {create_result}")
-            if create_result.get("code") != 0:
-                # 可能是达到了 AdsPower Profile 数量上限，此时改用已有 Profile 复用
-                errmsg = create_result.get("msg", "")
-                if "limit" in errmsg.lower() or "exceed" in errmsg.lower():
-                    # 取一个未占满的已有 Profile（轮流复用）
-                    candidates = [
-                        p for p in all_profiles
-                        if p.get("profile_id") and p["profile_id"] not in {
-                            r["profile_uuid"] for r in idle_records
-                        }
-                    ]
-                    if not candidates:
-                        # 已无可用 Profile，全部复用同一个
-                        candidates = all_profiles
-                    target = candidates[i % len(candidates)]
+            if provider == "adspower":
+                # AdsPower：先创建 Profile，再启动
+                create_result = await adspower_manager.create_profile(
+                    name=profile_name,
+                    country=country or "US",
+                    proxyid=proxyid,
+                    os_type=body_os_type or os_type or "",
+                    no_proxy=(not bool(proxyid)),
+                    remark=f"任务 {task_id} 第 {i + 1} 个窗口",
+                )
+                logger.info(f"[start_task {task_id}] create_result: {create_result}")
+                if create_result.get("code") != 0:
+                    errmsg = create_result.get("msg", "")
+                    if "limit" in errmsg.lower() or "exceed" in errmsg.lower():
+                        candidates = [
+                            p for p in all_profiles
+                            if p.get("profile_id") and p["profile_id"] not in {
+                                r["profile_uuid"] for r in idle_records
+                            }
+                        ]
+                        if not candidates:
+                            candidates = all_profiles
+                        target = candidates[i % len(candidates)]
 
-                    cursor = await db.execute(
-                        """
-                        INSERT INTO browsers (task_id, profile_uuid, status, started_at)
-                        VALUES (?, ?, 'pending', NULL)
-                        """,
-                        (task_id, target["profile_id"])
-                    )
-                    db_browser_id = cursor.lastrowid
-                    await db.commit()
+                        cursor = await db.execute(
+                            """
+                            INSERT INTO browsers (task_id, profile_uuid, status, started_at)
+                            VALUES (?, ?, 'pending', NULL)
+                            """,
+                            (task_id, target["profile_id"])
+                        )
+                        db_browser_id = cursor.lastrowid
+                        await db.commit()
 
-                    result = await browser_manager.launch_for_task(
-                        browser_id=db_browser_id,
-                        task_id=task_id,
-                        profile_id=target["profile_id"],
-                        country=country or "US",
-                        os_type=body_os_type or os_type or "",
-                        task_url=task_url,
-                        proxy_config=proxy_config,
-                        connection_config=active_conn_cfg,
-                        default_launch_config=active_launch_cfg,
-                    )
-                    ws = result.ws_endpoint
-                    started = datetime.utcnow().isoformat()
-                    await db.execute(
-                        "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
-                        (result.status, ws, started, db_browser_id)
-                    )
-                    await db.commit()
-                    reused_from_limit.append({
-                        "browser_id": db_browser_id,
-                        "profile_id": target["profile_id"],
-                        "status": result.status,
-                    })
-                else:
-                    failed_new.append({"index": i + 1, "reason": errmsg})
-                continue
+                        result = await browser_manager.launch_for_task(
+                            browser_id=db_browser_id,
+                            task_id=task_id,
+                            profile_id=target["profile_id"],
+                            country=country or "US",
+                            os_type=body_os_type or os_type or "",
+                            task_url=task_url,
+                            proxy_config=proxy_config,
+                            connection_config=active_conn_cfg,
+                            default_launch_config=active_launch_cfg,
+                        )
+                        ws = result.ws_endpoint
+                        started = datetime.utcnow().isoformat()
+                        await db.execute(
+                            "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
+                            ('running', ws, started, db_browser_id)
+                        )
+                        await db.commit()
+                        reused_from_limit.append({
+                            "browser_id": db_browser_id,
+                            "profile_id": target["profile_id"],
+                            "status": "running",
+                        })
+                    else:
+                        failed_new.append({"index": i + 1, "reason": errmsg})
+                    continue
 
-            profile_id = create_result.get("data", {}).get("profile_id")
-            if not profile_id:
-                failed_new.append({"index": i + 1, "reason": "响应中无 profile_id"})
-                continue
+                profile_id = create_result.get("data", {}).get("profile_id")
+                if not profile_id:
+                    failed_new.append({"index": i + 1, "reason": "响应中无 profile_id"})
+                    continue
 
-            cursor = await db.execute(
-                """
-                INSERT INTO browsers (task_id, profile_uuid, status, started_at)
-                VALUES (?, ?, 'pending', NULL)
-                """,
-                (task_id, profile_id)
-            )
-            db_browser_id = cursor.lastrowid
+                cursor = await db.execute(
+                    """
+                    INSERT INTO browsers (task_id, profile_uuid, status, started_at)
+                    VALUES (?, ?, 'pending', NULL)
+                    """,
+                    (task_id, profile_id)
+                )
+                db_browser_id = cursor.lastrowid
 
-            result = await browser_manager.launch_for_task(
-                browser_id=db_browser_id,
-                task_id=task_id,
-                profile_id=profile_id,
-                country=country or "US",
-                os_type=body_os_type or os_type or "",
-                task_url=task_url,
-                proxy_config=proxy_config,
-                connection_config=active_conn_cfg,
-                default_launch_config=active_launch_cfg,
-            )
-            ws = result.ws_endpoint
-            started = datetime.utcnow().isoformat()
-            await db.execute(
-                "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
-                (result.status, ws, started, db_browser_id)
-            )
-            await db.commit()
-            created.append({"browser_id": db_browser_id, "profile_id": profile_id, "status": result.status})
+                result = await browser_manager.launch_for_task(
+                    browser_id=db_browser_id,
+                    task_id=task_id,
+                    profile_id=profile_id,
+                    country=country or "US",
+                    os_type=body_os_type or os_type or "",
+                    task_url=task_url,
+                    proxy_config=proxy_config,
+                    connection_config=active_conn_cfg,
+                    default_launch_config=active_launch_cfg,
+                )
+                ws = result.ws_endpoint
+                started = datetime.utcnow().isoformat()
+                await db.execute(
+                    "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ? WHERE id = ?",
+                    ('running', ws, started, db_browser_id)
+                )
+                await db.commit()
+                created.append({"browser_id": db_browser_id, "profile_id": profile_id, "status": "running"})
+
+            else:
+                # Octo one-time：直接创建 DB 记录并启动（无 Profile 创建步骤）
+                cursor = await db.execute(
+                    """
+                    INSERT INTO browsers (task_id, profile_uuid, status, started_at)
+                    VALUES (?, ?, 'pending', NULL)
+                    """,
+                    (task_id, f"octo_one_time_{i + 1}")
+                )
+                db_browser_id = cursor.lastrowid
+                await db.commit()
+
+                result = await browser_manager.launch_for_task(
+                    browser_id=db_browser_id,
+                    task_id=task_id,
+                    profile_id=f"octo_one_time_{i + 1}",
+                    country=country or "US",
+                    os_type=body_os_type or os_type or "",
+                    task_url=task_url,
+                    proxy_config=proxy_config,
+                    connection_config=active_conn_cfg,
+                    default_launch_config=active_launch_cfg,
+                )
+                ws = result.ws_endpoint
+                started = datetime.utcnow().isoformat()
+                await db.execute(
+                    "UPDATE browsers SET status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ? WHERE id = ?",
+                    ('running', ws, started, result.profile_id, db_browser_id)
+                )
+                await db.commit()
+                created.append({"browser_id": db_browser_id, "profile_id": result.profile_id, "status": "running"})
 
         except Exception as e:
             failed_new.append({"index": i + 1, "reason": str(e)})
@@ -595,6 +652,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
         "success": True,
         "data": {
             "task_id": task_id,
+            "provider": provider,
             "count": count,
             "reused": reused,
             "failed_reuse": failed_reuse,
@@ -619,28 +677,36 @@ async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     ) as cursor:
         running = await cursor.fetchall()
 
-    failed_stops = []
+    active_config = await browser_manager.get_active_config()
+    provider = active_config.get("provider", "adspower")
     wm = get_window_manager()
+    failed_stops = []
     for idx, row in enumerate(running):
         browser_id, profile_uuid = row[0], row[1]
         # 1. 先停止引擎
         await wm.stop_browser(browser_id)
         if profile_uuid:
             try:
-                ok = await browser_manager.get_provider("adspower").stop(browser_id, profile_uuid)
-                if ok:
-                    await db.execute(
-                        "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
-                        "automation_status = 'idle', current_state = '' WHERE id = ?",
-                        (browser_id,)
-                    )
-                else:
+                ok = await browser_manager.stop_browser(browser_id, profile_uuid, provider)
+                # 无论 provider.stop() 成功与否，都更新 DB 状态（浏览器要么已关，要么已在外部关闭）
+                await db.execute(
+                    "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
+                    "automation_status = 'idle', current_state = '' WHERE id = ?",
+                    (browser_id,)
+                )
+                if not ok:
                     failed_stops.append({
                         "browser_id": browser_id,
                         "profile_uuid": profile_uuid,
-                        "reason": "关闭失败",
+                        "reason": "provider.close 返回失败，浏览器可能已在外部关闭",
                     })
             except Exception as e:
+                # stop 接口调用异常（网络等），仍然标记关闭（防止前台无法再次操作）
+                await db.execute(
+                    "UPDATE browsers SET status = 'closed', closed_at = CURRENT_TIMESTAMP, "
+                    "automation_status = 'idle', current_state = '' WHERE id = ?",
+                    (browser_id,)
+                )
                 failed_stops.append({
                     "browser_id": browser_id,
                     "profile_uuid": profile_uuid,

@@ -10,15 +10,12 @@
 - 自定义停止关键词命中
 """
 import asyncio
-import logging
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from loguru import logger
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass

@@ -49,11 +49,19 @@ def _get_db_path() -> Path:
 db_path = _get_db_path()
 
 
+async def _configure_db(db):
+    """统一配置数据库连接：WAL 模式 + 等待锁超时（避免 concurrent lock 报错）"""
+    await db.execute("PRAGMA journal_mode=WAL")
+    await db.execute("PRAGMA busy_timeout=10000")
+    db.row_factory = aiosqlite.Row
+
+
 async def create_tables():
     """创建数据库表结构，并迁移旧 schema"""
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
         # 获取现有表及其列（用于迁移旧 schema）
         async with db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -226,5 +234,5 @@ async def get_db():
     """获取数据库连接"""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(db_path) as db:
-        db.row_factory = aiosqlite.Row
+        await _configure_db(db)
         yield db

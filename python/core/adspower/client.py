@@ -26,10 +26,9 @@ API 端点与方法的对应关系：
 """
 import atexit
 import httpx
-import logging
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger(__name__)
+from loguru import logger
 
 
 class AdsPowerClient:
@@ -39,10 +38,22 @@ class AdsPowerClient:
     方法名与 API 端点保持一致
     """
 
-    def __init__(self, api_url: str = "http://localhost:50325", api_key: str = ""):
+    def __init__(self, api_url: str = "http://localhost:50325", api_key: str = "", timeout: int = 120):
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key
-        self.client = httpx.AsyncClient(timeout=120.0)
+        self.timeout = float(timeout)
+        self.client = httpx.AsyncClient(timeout=self.timeout)
+
+    def configure(self, api_url: str = None, api_key: str = None, timeout: int = None) -> None:
+        """动态更新客户端配置（api_url / api_key / timeout），并重建底层 httpx 客户端。"""
+        if api_url is not None:
+            self.api_url = api_url.rstrip("/")
+        if api_key is not None:
+            self.api_key = api_key
+        if timeout is not None:
+            self.timeout = float(timeout)
+        # 重建 client 以使 timeout 生效
+        self.client = httpx.AsyncClient(timeout=self.timeout)
 
     async def close(self):
         """关闭 HTTP 客户端"""
@@ -77,14 +88,14 @@ class AdsPowerClient:
         kwargs.setdefault("headers", {})
         kwargs["headers"].update(self._headers())
         try:
-            response = await self.client.request(method, url, timeout=60.0, **kwargs)
+            response = await self.client.request(method, url, timeout=self.timeout, **kwargs)
             response.raise_for_status()
             data = response.json()
             logger.info(f"AdsPower API 响应: {data}")
             return data
         except httpx.TimeoutException as e:
-            logger.error(f"请求超时: {e}")
-            return {"error": "请求 AdsPower Browser 超时，请检查 AdsPower Browser 是否已启动", "timeout": True}
+            logger.error(f"请求超时（{self.timeout}s）: {e}")
+            return {"error": f"请求超时（{self.timeout}s），请检查 AdsPower Browser 是否已启动", "timeout": True}
         except httpx.ConnectError as e:
             logger.error(f"连接失败: {e}")
             return {"error": "无法连接到 AdsPower Browser，请检查 AdsPower Browser 是否已启动", "connect_error": True}
