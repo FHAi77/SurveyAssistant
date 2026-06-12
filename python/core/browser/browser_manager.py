@@ -77,6 +77,8 @@ DEFAULT_ACTIVE_BROWSER_CONFIG = {
         "delete_cache": True,
         "debug_port": True,   # Octo 需要
         "timeout": 60,
+        "desktop_width_ratio": 66.7,   # 窗口宽度比例(%)
+        "desktop_height_ratio": 95,    # 窗口高度比例(%)
     },
     "last_healthcheck_status": "unknown",
     "last_healthcheck_message": "未检查",
@@ -97,6 +99,7 @@ class ProxyConfig:
     username: str = ""
     password: str = ""
     adspower_proxy_id: str = ""
+    proxy_soft: str = "other"  # AdsPower 代理软件类型，使用 user_proxy_config 方式
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -107,6 +110,7 @@ class ProxyConfig:
             "username": self.username,
             "password": self.password,
             "adspower_proxy_id": self.adspower_proxy_id,
+            "proxy_soft": self.proxy_soft,
         }
 
     @classmethod
@@ -119,6 +123,7 @@ class ProxyConfig:
             username=d.get("username") or "",
             password=d.get("password") or "",
             adspower_proxy_id=d.get("adspower_proxy_id") or "",
+            proxy_soft=d.get("proxy_soft") or "other",
         )
 
 
@@ -255,7 +260,40 @@ def _normalize_launch_defaults(config: Optional[Dict[str, Any]]) -> Dict[str, An
         "debug_port": bool(current.get("debug_port", True)),   # Octo 需要
         "timeout": int(current.get("timeout", 60)),             # Octo 需要
         "start_page": current.get("start_page") or "https://ipinfo.io/json",  # Octo 启动页 URL，默认检测 IP
+        "desktop_width_ratio": float(current.get("desktop_width_ratio") or 66.7),
+        "desktop_height_ratio": float(current.get("desktop_height_ratio") or 95),
     }
+
+
+def _calculate_window_size(launch_config: Dict[str, Any]) -> tuple:
+    """
+    根据启动配置计算浏览器窗口大小。
+    
+    参数:
+        launch_config: 启动配置，包含 desktop_width_ratio, desktop_height_ratio
+    
+    返回:
+        (width, height) 元组
+    """
+    # 桌面模式：使用屏幕比例
+    try:
+        import screeninfo
+        monitors = screeninfo.get_monitors()
+        if monitors:
+            # 使用主显示器
+            monitor = monitors[0]
+            width_ratio = float(launch_config.get("desktop_width_ratio") or 66.7)
+            height_ratio = float(launch_config.get("desktop_height_ratio") or 95)
+            width = int(monitor.width * width_ratio / 100)
+            height = int(monitor.height * height_ratio / 100)
+            return (width, height)
+    except Exception:
+        # 如果无法获取屏幕信息，使用默认值（1920*1080屏幕的2/3和95%）
+        pass
+    # 默认值：基于1920x1080屏幕
+    width = int(1920 * 0.667)
+    height = int(1080 * 0.95)
+    return (width, height)
 
 
 def _build_config_payload(
@@ -397,6 +435,11 @@ class AdsPowerProvider:
         delete_cache = True  # 始终清理缓存，由 AdsPower 客户端管理 profile 限制
         headless = True  # 始终无头模式
 
+        # 计算窗口大小
+        window_width, window_height = _calculate_window_size(defaults)
+        launch_args = [f"--window-size={window_width},{window_height}"]
+        logger.info(f"[AdsPowerProvider] 窗口大小: {window_width}x{window_height}")
+
         try:
             instance = await adspower_manager.launch_profile(
                 browser_id=request.browser_id,
@@ -412,7 +455,9 @@ class AdsPowerProvider:
                 proxy_user=request.proxy_config.username,
                 proxy_password=request.proxy_config.password,
                 proxyid=request.proxy_config.adspower_proxy_id,
+                proxy_soft=request.proxy_config.proxy_soft,
                 os_type=request.os_type or "",
+                launch_args=launch_args,
             )
             return LaunchResult(
                 ok=True,
@@ -537,7 +582,7 @@ class OctoOneTimeProvider:
             screen = random.choice(win_screens)
             # Windows 系统内存通常更大
             ram = random.choice([8, 16, 32])
-        else:  # mac
+        elif os_value == "mac":
             os_version = random.choice(mac_versions)
             os_arch = random.choice(["x86", "arm"])
             user_agent = (
@@ -548,11 +593,40 @@ class OctoOneTimeProvider:
             screen = random.choice(mac_screens)
             # macOS 系统内存通常为 8/16/32GB
             ram = random.choice([8, 16])
+        else:  # android
+            # Octo 对 Android 有严格的设备型号和版本对应关系
+            # 参考文档：每个设备型号只支持特定的 Android 版本
+            android_devices = [
+                {"model": "M2102J20SG", "os_version": "12", "screen": "393x851"},
+                {"model": "M2007J20CG", "os_version": "12", "screen": "360x760"},
+                {"model": "21051182G", "os_version": "13", "screen": "412x915"},
+                {"model": "SM-T970", "os_version": "13", "screen": "1280x800"},
+                {"model": "SM-M526B", "os_version": "13", "screen": "390x844"},
+                {"model": "moto g32", "os_version": "13", "screen": "414x896"},
+                {"model": "Pixel 6", "os_version": "13", "screen": "392x846"},
+                {"model": "Pixel 7", "os_version": "13", "screen": "412x915"},
+                {"model": "SM-G991B", "os_version": "12", "screen": "360x780"},
+                {"model": "SM-G998B", "os_version": "12", "screen": "390x844"},
+            ]
+            device_info = random.choice(android_devices)
+            os_version = device_info["os_version"]
+            device_model = device_info["model"]
+            screen = device_info["screen"]
+            # Android 架构
+            os_arch = "arm"
+            # Android 用户代理
+            user_agent = (
+                f"Mozilla/5.0 (Linux; Android {os_version}; {device_model}) "
+                f"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_version} "
+                f"Mobile Safari/537.36"
+            )
+            # Android 设备内存必须符合 Octo 要求：2, 4, 8, 12, 16, 24, 32, 36, 48, 64, 128
+            ram = random.choice([4, 8, 12, 16])
 
-        return {
+        # 构建基础fingerprint
+        fingerprint = {
             "os": os_value,
             "os_version": os_version,
-            "os_arch": os_arch,
             "user_agent": user_agent,
             "screen": screen,
             "languages": {"type": "ip"},
@@ -574,6 +648,12 @@ class OctoOneTimeProvider:
                 "audio_out": random.choice([1, 2]),
             },
         }
+        
+        # 只有非Android系统才添加os_arch字段（Octo对Android不要求os_arch）
+        if os_value != "android":
+            fingerprint["os_arch"] = os_arch
+        
+        return fingerprint
 
     def _build_octo_proxy(self, proxy_config: ProxyConfig) -> Optional[Dict[str, Any]]:
         """
@@ -688,6 +768,11 @@ class OctoOneTimeProvider:
         if config_start_page:
             profile_data["start_pages"] = [config_start_page]
 
+        # 计算窗口大小并添加到启动参数
+        window_width, window_height = _calculate_window_size(defaults)
+        logger.info(f"[OctoOneTimeProvider] 窗口大小: {window_width}x{window_height}")
+        flags = [f"--window-size={window_width},{window_height}"]
+
         # 启动参数
         headless = defaults.get("headless", False)
         debug_port = defaults.get("debug_port", True)
@@ -702,6 +787,7 @@ class OctoOneTimeProvider:
                 headless=headless,
                 debug_port=debug_port,
                 timeout=timeout,
+                flags=flags,
             )
             await client.close()
 

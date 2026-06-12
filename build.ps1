@@ -90,7 +90,7 @@ $HIDDEN = @(
     "pydantic","pydantic.base","pydantic.main","pydantic.fields",
     "pydantic_settings","pydantic_settings.base",
     "sse_starlette","sqlalchemy","sqlalchemy.orm","sqlalchemy.ext","sqlalchemy.ext.asyncio",
-    "aiosqlite","httpx","requests","python_dotenv","PIL","loguru","cryptography",
+    "aiosqlite","aiohttp","aiohttp.client","httpx","requests","python_dotenv","PIL","loguru","cryptography","socks",
     "websockets","websockets.legacy","engineio","python_multipart",
     "playwright","playwright.async_api","playwright._impl._api_types",
     "pyee","greenlet","yaml"
@@ -101,9 +101,24 @@ $DATA_FILES = @(
     "${PYTHON_SRC}\__init__.py;python",
     "${PYTHON_SRC}\core;python\core",
     "${PYTHON_SRC}\api;python\api",
-    "${PYTHON_SRC}\schemas;python\schemas",
-    "${PROJECT_ROOT}\data;data"
+    "${PYTHON_SRC}\schemas;python\schemas"
 )
+
+# Create a temporary data directory for packaging (excludes database files)
+$TEMP_DATA_DIR = Join-Path $PYTHON_BUILD "temp_data"
+if (Test-Path $TEMP_DATA_DIR) { Remove-Item -Recurse -Force $TEMP_DATA_DIR }
+New-Item -ItemType Directory -Path $TEMP_DATA_DIR | Out-Null
+
+# Copy only non-database files to temp directory
+Get-ChildItem -Path (Join-Path $PROJECT_ROOT "data") -File | Where-Object {
+    $_.Extension -ne ".db" -and $_.Extension -ne ".sqlite" -and $_.Extension -ne ".sqlite3"
+} | Copy-Item -Destination $TEMP_DATA_DIR -Force
+
+# Add temp data directory to packaging if it has files
+if (Get-ChildItem -Path $TEMP_DATA_DIR -File | Measure-Object | Select-Object -ExpandProperty Count) {
+    $DATA_FILES += "${TEMP_DATA_DIR};data"
+    Write-Host "  Packaged data files from temp directory"
+}
 
 $PYI_ARGS = @(
     "--name","survey_backend",
@@ -131,13 +146,12 @@ Write-Host "Done.`n"
 # Step 5: Clean build outputs from source directories
 # ---------------------------------------------------------------
 Write-Host "[Step 5] Cleaning build outputs..."
-# Remove electron/python_src (previously copied but no longer needed in installer)
 $pythonSrcOut = Join-Path $ELECTRON_DIR "python_src"
 if (Test-Path $pythonSrcOut) { Remove-Item -Recurse -Force $pythonSrcOut }
 Write-Host "Done.`n"
 
 # ---------------------------------------------------------------
-# Step 6: Install Electron deps and build NSIS installer
+# Step 6: Install Electron dependencies and build NSIS installer
 # ---------------------------------------------------------------
 Write-Host "[Step 6] Installing Electron dependencies..."
 Push-Location $ELECTRON_DIR

@@ -21,13 +21,16 @@ from core.config import settings
 
 
 def _get_log_dir() -> Path:
-    """获取日志目录路径（支持开发和打包模式）"""
-    import os
-
+    """获取日志目录路径（支持开发和打包模式）
+    
+    打包模式：日志放在 exe 所在目录（安装目录）下的 log 文件夹
+    开发模式：日志放在项目根目录下的 log 文件夹
+    """
     if getattr(sys, "frozen", False):
-        appdata = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        base_dir = Path(appdata) / "SurveyAssistant" if appdata else Path(sys.executable).parent.parent
+        # 打包模式：exe 所在目录（安装目录）
+        base_dir = Path(sys.executable).parent
     else:
+        # 开发模式：项目根目录
         base_dir = Path.cwd()
 
     log_dir = base_dir / "log"
@@ -57,14 +60,14 @@ def setup_logging():
     配置日志系统：
 
     - 控制台：彩色输出，WARNING 及以上显示
-    - 文件：INFO 及以上，每天一个，按模块分级过滤
+    - 文件：WARNING 及以上，每天一个，记录错误详情
     - 错误文件：ERROR 及以上，写入 log/error.log（始终保留，便于查错）
     """
     # 清除 loguru 默认 handler（避免重复）
     logger.remove()
 
     log_dir = _get_log_dir()
-    log_level = settings.app.log_level.upper() if hasattr(settings.app, "log_level") else "INFO"
+    log_level = settings.app.log_level.upper() if hasattr(settings.app, "log_level") else "WARNING"
 
     # ── 时间格式 ────────────────────────────────────────────────────────────
     time_fmt = "%Y-%m-%d %H:%M:%S"
@@ -85,7 +88,7 @@ def setup_logging():
         diagnose=False,
     )
 
-    # ── 常规日志文件：INFO 及以上，简洁格式 ─────────────────────────────────
+    # ── 常规日志文件：WARNING 及以上，简洁格式 ───────────────────────────────
     log_file = log_dir / "survey_assistant.log"
     file_fmt = (
         "{time:" + time_fmt + "} "
@@ -95,7 +98,7 @@ def setup_logging():
     )
     logger.add(
         str(log_file),
-        level="INFO",
+        level="WARNING",          # 仅记录 WARNING 及以上
         format=file_fmt,
         colorize=False,
         rotation=time(0, 0, 0),

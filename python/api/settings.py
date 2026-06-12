@@ -19,6 +19,9 @@ from core.browser.browser_manager import (
     SUPPORTED_BROWSER_PROVIDERS,
     browser_manager,
     get_active_browser_config,
+    save_active_browser_settings,
+    _normalize_connection_config,
+    _normalize_launch_defaults,
 )
 from core.config import settings
 
@@ -200,6 +203,40 @@ async def switch_active_browser_settings(payload: Dict[str, Any]):
     default_launch_config = payload.get("default_launch_config") or {}
     result = await browser_manager.switch_active_provider(provider, connection_config, default_launch_config)
     return result
+
+
+@router.put("/active-browser/config-only")
+async def save_active_browser_config_only(payload: Dict[str, Any]):
+    """仅保存浏览器配置，不执行切换操作"""
+    provider = payload.get("provider") or "adspower"
+    connection_config = payload.get("connection_config") or {}
+    default_launch_config = payload.get("default_launch_config") or {}
+    
+    from datetime import datetime
+    now = datetime.utcnow().isoformat()
+    
+    # 直接保存配置，不进行连接测试和切换
+    config = await get_active_browser_config()
+    current_provider = config.get("provider")
+    
+    # 更新配置
+    updated = {
+        "provider": current_provider,  # 保持当前 provider 不变
+        "connection_config": _normalize_connection_config(current_provider, connection_config),
+        "default_launch_config": _normalize_launch_defaults(default_launch_config),
+        "last_healthcheck_status": config.get("last_healthcheck_status", "unknown"),
+        "last_healthcheck_message": config.get("last_healthcheck_message", "未检查"),
+        "last_healthcheck_at": config.get("last_healthcheck_at"),
+        "updated_at": now,
+    }
+    
+    await save_active_browser_settings(updated)
+    
+    return {
+        "success": True,
+        "message": "配置已保存",
+        "data": updated,
+    }
 
 
 @router.get("/browser/providers")

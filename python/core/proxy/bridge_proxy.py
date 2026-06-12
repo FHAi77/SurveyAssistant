@@ -132,6 +132,7 @@ def _handle_client(
     client_sock: socket.socket,
     first_layer: Dict[str, Any],
     second_layer: Dict[str, Any],
+    randomized_username: Optional[str] = None,
 ):
     """处理单个客户端连接（在线程中运行）"""
     try:
@@ -159,17 +160,13 @@ def _handle_client(
                 target_port = 443
 
             try:
-                # Randomize proxy username on each connection to ensure unique session IDs
-                from core.browser.browser_manager import randomize_proxy_username
-                raw_username = second_layer.get("username") or None
-                provider_username = randomize_proxy_username(raw_username) if raw_username else None
-                
+                # 使用预先随机化的用户名，确保同一个浏览器窗口的所有连接使用相同的随机值
                 client = DoubleProxyClient(
                     local_host=first_layer.get("host", "127.0.0.1"),
                     local_port=first_layer.get("port", 1080),
                     provider_host=second_layer.get("host", ""),
                     provider_port=second_layer.get("port", 0),
-                    provider_username=provider_username,
+                    provider_username=randomized_username,
                     provider_password=second_layer.get("password") or None,
                 )
                 tunnel_sock = client.connect(target_host, target_port)
@@ -223,17 +220,13 @@ def _handle_client(
                 path += "?" + parsed.query
 
             try:
-                # Randomize proxy username on each connection to ensure unique session IDs
-                from core.browser.browser_manager import randomize_proxy_username
-                raw_username = second_layer.get("username") or None
-                provider_username = randomize_proxy_username(raw_username) if raw_username else None
-                
+                # 使用预先随机化的用户名，确保同一个浏览器窗口的所有连接使用相同的随机值
                 client = DoubleProxyClient(
                     local_host=first_layer.get("host", "127.0.0.1"),
                     local_port=first_layer.get("port", 1080),
                     provider_host=second_layer.get("host", ""),
                     provider_port=second_layer.get("port", 0),
-                    provider_username=provider_username,
+                    provider_username=randomized_username,
                     provider_password=second_layer.get("password") or None,
                 )
                 tunnel_sock = client.connect(target_host, target_port)
@@ -294,6 +287,11 @@ class TaskProxyBridge:
         self._port = 0
         self._running = False
         self._stop_event = threading.Event()
+        
+        # 在初始化时一次性随机化用户名，确保同一个浏览器窗口的所有连接使用相同的随机值
+        from core.browser.browser_manager import randomize_proxy_username
+        raw_username = second_layer.get("username") or None
+        self._randomized_username = randomize_proxy_username(raw_username) if raw_username else None
 
     @property
     def port(self) -> int:
@@ -349,7 +347,7 @@ class TaskProxyBridge:
                 # 为每个客户端创建新线程
                 t = threading.Thread(
                     target=_handle_client,
-                    args=(client_sock, self._first_layer, self._second_layer),
+                    args=(client_sock, self._first_layer, self._second_layer, self._randomized_username),
                     daemon=True,
                 )
                 t.start()

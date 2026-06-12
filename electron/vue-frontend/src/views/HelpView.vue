@@ -15,11 +15,10 @@
         <li><a href="#preparation" :class="{ active: activeSection === 'preparation' }">一、开始前准备</a></li>
         <li><a href="#proxy" :class="{ active: activeSection === 'proxy' }">二、代理配置说明</a></li>
         <li><a href="#task-config" :class="{ active: activeSection === 'task-config' }">三、任务配置说明</a></li>
-        <li><a href="#window-logic" :class="{ active: activeSection === 'window-logic' }">四、窗口启动逻辑</a></li>
-        <li><a href="#workflow" :class="{ active: activeSection === 'workflow' }">五、推荐使用流程</a></li>
-        <li><a href="#capabilities" :class="{ active: activeSection === 'capabilities' }">六、当前可做的事情</a></li>
-        <li><a href="#beta" :class="{ active: activeSection === 'beta' }">七、开发测试中的功能</a></li>
-        <li><a href="#tips" :class="{ active: activeSection === 'tips' }">八、常见提示</a></li>
+        <li><a href="#workflow" :class="{ active: activeSection === 'workflow' }">四、推荐使用流程</a></li>
+        <li><a href="#capabilities" :class="{ active: activeSection === 'capabilities' }">五、当前可做的事情</a></li>
+        <li><a href="#beta" :class="{ active: activeSection === 'beta' }">六、开发测试中的功能</a></li>
+        <li><a href="#tips" :class="{ active: activeSection === 'tips' }">七、常见提示</a></li>
       </ul>
     </nav>
 
@@ -126,13 +125,13 @@
               <h4>第二步：配置第二层代理（任务代理）</h4>
               <ol class="config-steps">
                 <li>进入「代理管理」，点击「添加代理」。</li>
-                <li>填写您从代理服务商获取的代理信息：
+                <li>填写您从代理服务商获取的代理信息（以下为示例，需根据实际情况填写）：
                   <ul class="config-sub-steps">
-                    <li><strong>代理名称：</strong>美国住宅代理</li>
-                    <li><strong>代理类型：</strong>HTTP/HTTPS/SOCKS5（根据您的代理服务商）</li>
-                    <li><strong>主机地址：</strong><span class="code">proxy.provider.com</span></li>
-                    <li><strong>端口：</strong><span class="code">8080</span></li>
-                    <li><strong>用户名/密码：</strong>代理服务商的认证信息</li>
+                    <li><strong>代理名称：</strong><span class="example">（示例：美国住宅代理）</span></li>
+                    <li><strong>代理类型：</strong>HTTP/HTTPS/SOCKS5（根据您的代理服务商选择）</li>
+                    <li><strong>主机地址：</strong><span class="code example">（示例：proxy.provider.com）</span></li>
+                    <li><strong>端口：</strong><span class="code example">（示例：8080）</span></li>
+                    <li><strong>用户名/密码：</strong>代理服务商提供的认证信息（若无则留空）</li>
                   </ul>
                 </li>
                 <li>点击「添加」。</li>
@@ -146,12 +145,7 @@
                 <li>启动任务。</li>
               </ol>
 
-              <h4>第四步：验证配置</h4>
-              <ol class="config-steps">
-                <li>在任务详情页启动浏览器窗口。</li>
-                <li>打开浏览器后，访问 <a href="https://www.whatismyip.com" target="_blank">whatismyip.com</a> 检查 IP 地址。</li>
-                <li>确认显示的 IP 是您第二层代理（住宅代理）的 IP，而不是本地 IP。</li>
-              </ol>
+
             </div>
 
             <el-divider content-position="left">配置示例</el-divider>
@@ -194,7 +188,6 @@
               <li><strong>第一层代理端口是多少？</strong>Clash 默认 SOCKS5 端口是 <span class="code">1080</span>，HTTP 端口是 <span class="code">7890</span>。本系统上游代理仅支持 SOCKS5 协议，请使用 <span class="code">1080</span> 端口。</li>
               <li><strong>不启用上游代理会怎样？</strong>如果关闭上游代理，系统会直接使用任务中配置的代理（单层代理模式）。</li>
               <li><strong>双层代理速度变慢？</strong>双层代理会增加网络延迟，但可以访问特定地区的代理服务或提高稳定性。</li>
-              <li><strong>如何验证双层代理是否生效？</strong>访问 <a href="https://www.whatismyip.com" target="_blank">whatismyip.com</a> 检查 IP，应显示第二层代理的 IP。</li>
             </ul>
           </el-tab-pane>
         </el-tabs>
@@ -216,37 +209,9 @@
         </el-descriptions>
       </el-card>
 
-      <el-card id="window-logic" class="help-card">
-        <template #header>
-          <span>四、窗口启动逻辑</span>
-        </template>
-        <el-timeline>
-          <el-timeline-item type="primary">
-            <h4>优先复用已有资源</h4>
-            <p>启动任务时，系统会优先检查当前任务已有但未运行的窗口记录，并尝试直接复用。</p>
-          </el-timeline-item>
-          <el-timeline-item type="success">
-            <h4>可复用现有 Profile（AdsPower 模式）</h4>
-            <p>如果当前任务可复用的记录不够，系统会继续尝试复用浏览器中尚未被该任务占用的现有 Profile。</p>
-          </el-timeline-item>
-          <el-timeline-item type="warning">
-            <h4>不足时再新建（AdsPower 模式）</h4>
-            <p>只有在可复用的窗口和 Profile 都不足时，系统才会新建新的 Profile 并启动。Octo 模式每次启动全新临时会话，无需新建 Profile。</p>
-          </el-timeline-item>
-          <el-timeline-item type="info">
-            <h4>启动前自动同步配置</h4>
-            <p>每次启动前，系统会将任务配置的代理、国家/地区和 OS 指纹同步到浏览器，再调用相应 API 启动。</p>
-          </el-timeline-item>
-          <el-timeline-item type="danger">
-            <h4>打开问卷页面</h4>
-            <p>窗口启动成功后，系统会尝试在该浏览器中直接打开任务里填写的问卷链接。</p>
-          </el-timeline-item>
-        </el-timeline>
-      </el-card>
-
       <el-card id="workflow" class="help-card">
         <template #header>
-          <span>五、推荐使用流程</span>
+          <span>四、推荐使用流程</span>
         </template>
         <el-steps direction="vertical" :active="5" finish-status="success">
           <el-step title="1. 检查授权" description="先确认软件已经激活。" />
@@ -259,7 +224,7 @@
 
       <el-card id="capabilities" class="help-card">
         <template #header>
-          <span>六、当前可做的事情</span>
+          <span>五、当前可做的事情</span>
         </template>
         <ul class="help-list">
           <li>创建、查看、修改、删除任务。</li>
@@ -273,7 +238,7 @@
 
       <el-card id="beta" class="help-card">
         <template #header>
-          <span>七、开发测试中的功能</span>
+          <span>六、开发测试中的功能</span>
         </template>
         <ul class="help-list warning-list">
           <li>自动化答题流程仍在开发测试中，结果和稳定性还会继续调整。</li>
@@ -284,7 +249,7 @@
 
       <el-card id="tips" class="help-card">
         <template #header>
-          <span>八、常见提示</span>
+          <span>七、常见提示</span>
         </template>
         <ul class="help-list">
           <li>连接浏览器失败时，先确认对应客户端（AdsPower 或 Octo）是否已启动，以及 API 地址是否正确。</li>
@@ -307,11 +272,10 @@ const tocItems = [
   { id: 'preparation', title: '一、开始前准备' },
   { id: 'proxy', title: '二、代理配置说明' },
   { id: 'task-config', title: '三、任务配置说明' },
-  { id: 'window-logic', title: '四、窗口启动逻辑' },
-  { id: 'workflow', title: '五、推荐使用流程' },
-  { id: 'capabilities', title: '六、当前可做的事情' },
-  { id: 'beta', title: '七、开发测试中的功能' },
-  { id: 'tips', title: '八、常见提示' }
+  { id: 'workflow', title: '四、推荐使用流程' },
+  { id: 'capabilities', title: '五、当前可做的事情' },
+  { id: 'beta', title: '六、开发测试中的功能' },
+  { id: 'tips', title: '七、常见提示' }
 ]
 
 const handleScroll = () => {

@@ -257,6 +257,7 @@ class AdsPowerManager:
         proxy_user: str = "",
         proxy_password: str = "",
         proxyid: str = "",
+        proxy_soft: str = "other",
         fingerprint_config: Optional[Dict[str, Any]] = None,
         os_type: str = "",
     ) -> BrowserInstance:
@@ -285,6 +286,7 @@ class AdsPowerManager:
             proxy_user: 代理用户名
             proxy_password: 代理密码
             proxyid: 随机代理 ID
+            proxy_soft: 代理软件类型 (other/no_proxy/brightdata 等)，使用 user_proxy_config 方式
             fingerprint_config: 指纹配置
             os_type: 操作系统类型
 
@@ -303,7 +305,7 @@ class AdsPowerManager:
             try:
                 logger.info(
                     f"准备启动 Profile: browser_id={browser_id}, profile_id={profile_id}, "
-                    f"country={country}, proxyid={proxyid}"
+                    f"country={country}, proxyid={proxyid}, proxy_soft={proxy_soft}"
                 )
 
                 # 1. 若当前有运行中的实例，先关闭它
@@ -329,6 +331,7 @@ class AdsPowerManager:
                     proxy_user=proxy_user,
                     proxy_password=proxy_password,
                     proxyid=proxyid,
+                    proxy_soft=proxy_soft,
                     os_type=os_type,
                 )
 
@@ -342,6 +345,7 @@ class AdsPowerManager:
                     proxy_user=proxy_user,
                     proxy_password=proxy_password,
                     proxyid=proxyid,
+                    proxy_soft=proxy_soft,
                     fingerprint_config=fingerprint_config,
                     os_type=os_type,
                 )
@@ -404,7 +408,8 @@ class AdsPowerManager:
         proxy_user: str,
         proxy_password: str,
         proxyid: str,
-        os_type: str,
+        proxy_soft: str = "other",
+        os_type: str = "",
     ) -> str:
         """
         检查 profile 的 UA 是否与目标 OS 类型匹配。
@@ -474,6 +479,7 @@ class AdsPowerManager:
                 proxy_user=proxy_user,
                 proxy_password=proxy_password,
                 proxyid=proxyid,
+                proxy_soft=proxy_soft,
                 remark=f"重建自 {profile_id}",
                 os_type=os_type,
                 no_proxy=(not bool(proxyid)),
@@ -596,6 +602,7 @@ class AdsPowerManager:
         proxy_user: str = "",
         proxy_password: str = "",
         proxyid: str = "",
+        proxy_soft: str = "other",
         tabs: Optional[List[str]] = None,
         fingerprint_config: Optional[Dict[str, Any]] = None,
         remark: str = "",
@@ -615,7 +622,8 @@ class AdsPowerManager:
             proxy_port: 代理端口
             proxy_user: 代理用户名
             proxy_password: 代理密码
-            proxyid: AdsPower 代理 ID ("random" / "no_proxy" / 具体ID)
+            proxyid: AdsPower 代理 ID ("random" / "no_proxy" / 具体 ID)
+            proxy_soft: 代理软件类型 (other/no_proxy/brightdata 等)，使用 user_proxy_config 方式
             tabs: 启动时打开的标签页
             fingerprint_config: 指纹配置
             remark: 备注
@@ -639,6 +647,7 @@ class AdsPowerManager:
             proxy_user=proxy_user,
             proxy_password=proxy_password,
             proxyid=proxyid if not no_proxy else "",
+            proxy_soft=proxy_soft,
             tabs=tabs,
             fingerprint_config=fingerprint_config,
             remark=remark,
@@ -693,6 +702,7 @@ class AdsPowerManager:
         proxy_user: str = "",
         proxy_password: str = "",
         proxyid: str = "",
+        proxy_soft: str = "other",
         fingerprint_config: Optional[Dict[str, Any]] = None,
         os_type: str = "",
     ) -> bool:
@@ -710,7 +720,8 @@ class AdsPowerManager:
             proxy_port: 代理端口
             proxy_user: 代理用户名
             proxy_password: 代理密码
-            proxyid: 随机代理 ID ("random" / "no_proxy" / 具体ID)
+            proxyid: 随机代理 ID ("random" / "no_proxy" / 具体 ID)
+            proxy_soft: 代理软件类型 (other/no_proxy/brightdata 等)，使用 user_proxy_config 方式
             fingerprint_config: 指纹配置
             os_type: 操作系统类型 (Windows/Mac OS X/Android/iOS/Linux)，
                     配合 random_ua 生成对应操作系统的 Chrome UA
@@ -734,6 +745,7 @@ class AdsPowerManager:
             proxy_user=proxy_user or None,
             proxy_password=proxy_password or None,
             proxyid=proxyid or None,
+            proxy_soft=proxy_soft,
             fingerprint_config=fc,
             cookie="",
             no_proxy=no_proxy,

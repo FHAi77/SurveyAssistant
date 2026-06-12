@@ -84,6 +84,12 @@ async def create_tables():
                 await db.execute("ALTER TABLE tasks ADD COLUMN proxy_id INTEGER")
             if "os_type" not in existing_cols:
                 await db.execute("ALTER TABLE tasks ADD COLUMN os_type TEXT NOT NULL DEFAULT ''")
+            if "task_prompt" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN task_prompt TEXT")
+            if "enable_vision_cache" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN enable_vision_cache INTEGER DEFAULT 0")
+            if "auto_stop_keywords" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN auto_stop_keywords TEXT")
 
         # 迁移 browsers 表
         if "browsers" in existing_tables:
@@ -99,6 +105,16 @@ async def create_tables():
                 await db.execute("ALTER TABLE browsers ADD COLUMN country TEXT")
             if "error_message" not in existing_cols:
                 await db.execute("ALTER TABLE browsers ADD COLUMN error_message TEXT")
+            if "automation_status" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN automation_status TEXT DEFAULT 'idle'")
+            if "session_id" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN session_id TEXT")
+            if "provider" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN provider TEXT DEFAULT 'adspower'")
+            if "current_state" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN current_state TEXT")
+            if "human_intervention_count" not in existing_cols:
+                await db.execute("ALTER TABLE browsers ADD COLUMN human_intervention_count INTEGER DEFAULT 0")
 
         # 迁移 proxies 表
         if "proxies" in existing_tables:
@@ -116,6 +132,8 @@ async def create_tables():
                 await db.execute("ALTER TABLE proxies ADD COLUMN name TEXT")
             if "adspower_proxy_id" not in existing_cols:
                 await db.execute("ALTER TABLE proxies ADD COLUMN adspower_proxy_id TEXT")
+            if "remark" not in existing_cols:
+                await db.execute("ALTER TABLE proxies ADD COLUMN remark TEXT")
 
         await db.commit()
 
@@ -131,6 +149,10 @@ async def create_tables():
                 proxy_id INTEGER,
                 status TEXT NOT NULL DEFAULT 'pending',
                 error_message TEXT,
+                os_type TEXT NOT NULL DEFAULT '',
+                task_prompt TEXT,
+                enable_vision_cache INTEGER DEFAULT 0,
+                auto_stop_keywords TEXT,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
@@ -164,6 +186,11 @@ async def create_tables():
                 error_message TEXT,
                 started_at DATETIME,
                 closed_at DATETIME,
+                automation_status TEXT DEFAULT 'idle',
+                session_id TEXT,
+                provider TEXT DEFAULT 'adspower',
+                current_state TEXT,
+                human_intervention_count INTEGER DEFAULT 0,
                 FOREIGN KEY (task_id) REFERENCES tasks(id)
             )
         """)
@@ -183,6 +210,7 @@ async def create_tables():
                 is_active INTEGER DEFAULT 1,
                 fail_count INTEGER DEFAULT 0,
                 last_used_at DATETIME,
+                remark TEXT,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )

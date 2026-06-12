@@ -8,7 +8,7 @@
         <div class="card-header">
           <span>指纹浏览器设置</span>
           <el-button type="primary" plain @click="openBrowserSwitchDialog">
-            切换浏览器
+            修改/切换浏览器
           </el-button>
         </div>
       </template>
@@ -24,7 +24,7 @@
         </el-descriptions-item>
       </el-descriptions>
       <div class="form-hint" style="margin-top: 12px;">
-        点击「切换浏览器」可切换类型、修改 API 地址、分组密钥或启动超时等配置。
+        点击「修改/切换浏览器」可切换类型、修改 API 地址、分组密钥、窗口大小或启动超时等配置。
       </div>
     </el-card>
 
@@ -81,6 +81,14 @@
             <el-input-number v-model="switchForm.adspower.launch_timeout" :min="10" :max="600" />
             <div class="form-hint">浏览器启动超时时间，超时后弹出详细错误提示并记录日志</div>
           </el-form-item>
+          <el-form-item label="窗口宽度比例 (%)">
+            <el-input-number v-model="switchForm.adspower.desktop_width_ratio" :min="10" :max="100" />
+            <div class="form-hint">浏览器窗口宽度占屏幕宽度的百分比，默认66.7%</div>
+          </el-form-item>
+          <el-form-item label="窗口高度比例 (%)">
+            <el-input-number v-model="switchForm.adspower.desktop_height_ratio" :min="10" :max="100" />
+            <div class="form-hint">浏览器窗口高度占屏幕高度的百分比，默认95%</div>
+          </el-form-item>
         </el-form>
 
         <!-- Octo 配置 -->
@@ -102,6 +110,14 @@
               浏览器启动后默认打开的页面，留空则直接打开任务链接。
               默认为 <code>https://ipinfo.io/json</code>（检测 IP / 代理归属地）
             </div>
+          </el-form-item>
+          <el-form-item label="窗口宽度比例 (%)">
+            <el-input-number v-model="switchForm.octo.desktop_width_ratio" :min="10" :max="100" />
+            <div class="form-hint">浏览器窗口宽度占屏幕宽度的百分比，默认66.7%</div>
+          </el-form-item>
+          <el-form-item label="窗口高度比例 (%)">
+            <el-input-number v-model="switchForm.octo.desktop_height_ratio" :min="10" :max="100" />
+            <div class="form-hint">浏览器窗口高度占屏幕高度的百分比，默认95%</div>
           </el-form-item>
         </el-form>
       </div>
@@ -187,14 +203,22 @@
             >
               下一步
             </el-button>
-            <el-button
-              v-else
-              type="warning"
-              @click="confirmBrowserSwitch"
-              :loading="switching"
-            >
-              确认切换
-            </el-button>
+            <template v-else>
+              <el-button
+                type="primary"
+                @click="saveConfigOnly"
+                :loading="savingConfig"
+              >
+                保存配置
+              </el-button>
+              <el-button
+                type="warning"
+                @click="confirmBrowserSwitch"
+                :loading="switching"
+              >
+                确认切换
+              </el-button>
+            </template>
           </div>
         </div>
       </template>
@@ -395,6 +419,7 @@ const browserHealthTagType = computed(() => {
 const switchDialogVisible = ref(false)
 const switchStep = ref(1)
 const switching = ref(false)
+const savingConfig = ref(false)
 const testResult = ref(null)
 
 const switchForm = reactive({
@@ -403,11 +428,15 @@ const switchForm = reactive({
     api_url: 'http://localhost:50325',
     api_key: '',
     launch_timeout: 120,
+    desktop_width_ratio: 66.7,
+    desktop_height_ratio: 95,
   },
   octo: {
     api_url: 'http://localhost:58888',
     launch_timeout: 60,
     start_page: 'https://ipinfo.io/json',
+    desktop_width_ratio: 66.7,
+    desktop_height_ratio: 95,
   },
 })
 
@@ -428,15 +457,20 @@ const openBrowserSwitchDialog = () => {
   switchForm.provider = current?.provider || 'adspower'
   if (current?.provider === 'adspower') {
     const cfg = current.connection_config || {}
+    const launchCfg = current.default_launch_config || {}
     switchForm.adspower.api_url = cfg.api_url || 'http://localhost:50325'
     switchForm.adspower.api_key = ''
     switchForm.adspower.launch_timeout = cfg.launch_timeout || 120
+    switchForm.adspower.desktop_width_ratio = launchCfg.desktop_width_ratio || 66.7
+    switchForm.adspower.desktop_height_ratio = launchCfg.desktop_height_ratio || 95
   } else if (current?.provider === 'octo_one_time') {
     const cfg = current.connection_config || {}
     const launchCfg = current.default_launch_config || {}
     switchForm.octo.api_url = cfg.api_url || 'http://localhost:58888'
     switchForm.octo.launch_timeout = cfg.launch_timeout || 60
     switchForm.octo.start_page = launchCfg.start_page || 'https://ipinfo.io/json'
+    switchForm.octo.desktop_width_ratio = launchCfg.desktop_width_ratio || 66.7
+    switchForm.octo.desktop_height_ratio = launchCfg.desktop_height_ratio || 95
   }
   switchStep.value = 1
   testResult.value = null
@@ -467,11 +501,16 @@ const buildConnectionConfig = () => {
 
 const buildDefaultLaunchConfig = () => {
   if (switchForm.provider === 'adspower') {
-    return {}
+    return {
+      desktop_width_ratio: switchForm.adspower.desktop_width_ratio,
+      desktop_height_ratio: switchForm.adspower.desktop_height_ratio,
+    }
   }
   return {
     debug_port: true,
     start_page: switchForm.octo.start_page || '',
+    desktop_width_ratio: switchForm.octo.desktop_width_ratio,
+    desktop_height_ratio: switchForm.octo.desktop_height_ratio,
   }
 }
 
@@ -528,6 +567,32 @@ const confirmBrowserSwitch = async () => {
     ElMessage.error('切换失败：' + (err.message || '未知错误'))
   } finally {
     switching.value = false
+  }
+}
+
+const saveConfigOnly = async () => {
+  savingConfig.value = true
+  try {
+    const resp = await api('/settings/active-browser/config-only', {
+      method: 'PUT',
+      _body: {
+        provider: switchForm.provider,
+        connection_config: buildConnectionConfig(),
+        default_launch_config: buildDefaultLaunchConfig(),
+      },
+    })
+    const data = resp.data || {}
+    if (!resp.success) {
+      ElMessage.error(data.message || resp.message || '保存失败')
+      return
+    }
+    ElMessage.success('配置已保存')
+    switchDialogVisible.value = false
+    await loadSettings()
+  } catch (err) {
+    ElMessage.error('保存失败：' + (err.message || '未知错误'))
+  } finally {
+    savingConfig.value = false
   }
 }
 

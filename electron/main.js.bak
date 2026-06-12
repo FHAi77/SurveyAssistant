@@ -1,0 +1,650 @@
+﻿/**
+ * Survey Assistant - Electron 主进�? * 
+ * 作�? zhandi1949@gmail.com wx:fhai7890
+ * 
+ * 负责管理应用窗口、启�?Python 后端进程、处�?IPC 通信
+ */
+
+// ===== 最早期日志（在任何模块导入之前�?====
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+// 定义日志目录
+const earlyLogDir = path.join(os.homedir(), 'SurveyAssistant', 'logs');
+if (!fs.existsSync(earlyLogDir)) {
+  fs.mkdirSync(earlyLogDir, { recursive: true });
+}
+
+const earlyLogPath = path.join(earlyLogDir, 'electron_early.log');
+
+function writeEarlyLog(message) {
+  const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 23);
+  const logLine = `[${timestamp}] ${message}\n`;
+  console.log(logLine.trim());
+  try {
+    fs.appendFileSync(earlyLogPath, logLine, 'utf-8');
+  } catch (e) {
+    console.error(`[ERROR] 无法写入早期日志: ${e.message}`);
+  }
+}
+
+writeEarlyLog('========================================');
+writeEarlyLog('Electron 主进程启动中...');
+writeEarlyLog(`Node.js 版本: ${process.version}`);
+writeEarlyLog(`平台: ${process.platform}`);
+writeEarlyLog(`架构: ${process.arch}`);
+writeEarlyLog(`进程 ID: ${process.pid}`);
+writeEarlyLog(`当前目录: ${process.cwd()}`);
+writeEarlyLog(`__dirname: ${__dirname}`);
+
+// 现在导入其他模块
+try {
+  writeEarlyLog('[启动] 开始导�?Electron 模块...');
+  const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+  writeEarlyLog('[启动] Electron 模块导入成功');
+  
+  writeEarlyLog('[启动] 开始导�?child_process...');
+  const { spawn } = require('child_process');
+  writeEarlyLog('[启动] child_process 导入成功');
+  
+  writeEarlyLog('[启动] 开始导�?electron-log...');
+  const electronLog = require('electron-log');
+  writeEarlyLog('[启动] electron-log 导入成功');
+  
+  // ===== 日志配置 =====
+  writeEarlyLog('[启动] 配置日志系统...');
+  const logDir = path.join(app.getPath('userData'), 'logs');
+  if (!fs.existsSync(logDir)) {
+    fs.mkdirSync(logDir, { recursive: true });
+  }
+  
+  electronLog.transports.file.resolvePath = () => path.join(logDir, 'electron.log');
+  electronLog.transports.file.level = 'info';
+  electronLog.transports.console.level = 'info';
+  
+  // 禁用默认菜单
+  Menu.setApplicationMenu(null);
+  
+  // Windows 控制台编�?  if (process.platform === 'win32') {
+    try {
+      require('child_process').execSync('chcp 65001', { stdio: 'ignore' });
+      writeEarlyLog('[启动] Windows 控制台编码设置完�?);
+    } catch (e) {
+      writeEarlyLog(`[警告] Windows 控制台编码设置失�? ${e.message}`);
+    }
+  }
+  
+  // 创建日志包装�?  const log = {
+    _electron: electronLog,
+    info: (...args) => {
+      const msg = args.join(' ');
+      console.log(msg);
+      electronLog.info(msg);
+    },
+    warn: (...args) => {
+      const msg = args.join(' ');
+      console.warn(msg);
+      electronLog.warn(msg);
+    },
+    error: (...args) => {
+      const msg = args.join(' ');
+      console.error(msg);
+      electronLog.error(msg);
+    }
+  };
+  
+  writeEarlyLog('[启动] 日志系统配置完成');
+  log.info('[Main] ========================================');
+  log.info('[Main] Survey Assistant 启动�?..');
+  log.info(`[Main] 是否打包模式: ${app.isPackaged}`);
+  log.info(`[Main] 应用目录: ${__dirname}`);
+  log.info(`[Main] 资源目录: ${process.resourcesPath}`);
+  log.info('[Main] ========================================');
+  
+  // 全局引用，防止被垃圾回收
+  let mainWindow = null;
+  let pythonProcess = null;
+  
+  const PYTHON_PORT = 7898;
+  // Python 脚本路径（开发模式专用，Windows 风格�?  const PYTHON_SCRIPT = path.join(__dirname, '..', 'python', 'main.py').replace(/\//g, '\\');
+  
+  // 判断是否为打包模式（�?electron-builder 生成�?  const isPackaged = app.isPackaged;
+  // 打包模式�?Python 后端位于 resources/survey_backend
+  const PACKAGED_PYTHON_EXE = isPackaged
+    ? path.join(process.resourcesPath, 'survey_backend', 'survey_backend.exe').replace(/\//g, '\\')
+    : null;
+  
+  writeEarlyLog(`[配置] isPackaged: ${isPackaged}`);
+  writeEarlyLog(`[配置] PACKAGED_PYTHON_EXE: ${PACKAGED_PYTHON_EXE || 'N/A'}`);
+  writeEarlyLog(`[配置] PYTHON_SCRIPT: ${PYTHON_SCRIPT}`);
+  
+  /**
+   * 创建主窗�?   */
+  function createWindow() {
+    writeEarlyLog('[窗口] 开始创建主窗口...');
+    mainWindow = new BrowserWindow({
+      width: 1280,
+      height: 800,
+      minWidth: 1024,
+      minHeight: 700,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        preload: path.join(__dirname, 'preload.js')
+      },
+      title: 'Survey Assistant',
+      show: false,
+      backgroundColor: '#001529'
+    });
+  
+    // 立即显示窗口
+    mainWindow.once('ready-to-show', () => {
+      mainWindow.show();
+      writeEarlyLog('[窗口] 主窗口已显示');
+    });
+  
+    // isDev = true  => Vite dev server at http://localhost:5173
+    // isDev = false => packaged mode (nsis installed or win-unpacked)
+    //   __dirname = .../resources/app/  (asar: false)
+    //   extraResources from=vue-frontend/public/dist to=dist => .../resources/dist/
+    const isDev = process.argv.includes('--dev');
+  
+    // 打包后的前端资源位于 resources/dist
+    const extraDistPath = isPackaged
+      ? path.join(process.resourcesPath, 'dist')
+      : path.join(__dirname, '..', 'dist');
+    const frontendIndex = path.join(extraDistPath, 'index.html');
+  
+    writeEarlyLog(`[窗口] isDev: ${isDev}`);
+    writeEarlyLog(`[窗口] 前端资源路径: ${extraDistPath}`);
+    writeEarlyLog(`[窗口] 前端入口: ${frontendIndex}`);
+  
+    if (isDev) {
+      writeEarlyLog('[窗口] 开发模�?- 加载 Vite dev server');
+      mainWindow.loadURL('http://localhost:5173');
+    } else if (fs.existsSync(frontendIndex)) {
+      writeEarlyLog('[窗口] 生产模式 - 加载本地前端资源');
+      mainWindow.loadFile(frontendIndex);
+    } else {
+      // Fallback: dev build output
+      const devDistPath = path.join(__dirname, '..', '..', 'dist');
+      const devIndex = path.join(devDistPath, 'index.html');
+      if (fs.existsSync(devIndex)) {
+        writeEarlyLog(`[窗口] Fallback - 加载开发构建输�? ${devIndex}`);
+        mainWindow.loadFile(devIndex);
+      } else {
+        writeEarlyLog('[错误] 前端资源未找�?);
+        log.error('前端资源未找�?);
+      }
+    }
+    mainWindow.webContents.session.clearCache();
+  
+    // 处理窗口关闭事件
+    mainWindow.on('closed', () => {
+      writeEarlyLog('[窗口] 主窗口已关闭');
+      mainWindow = null;
+    });
+  
+    // 开发模式下自动打开 DevTools 并启用热重载
+    if (process.argv.includes('--dev')) {
+      mainWindow.webContents.openDevTools();
+      writeEarlyLog('[窗口] 已打开开发者工�?);
+      
+      // 启用热重�?- 监视前端文件变化
+      setupHotReload();
+    }
+  
+    // 注册 F12 �?Ctrl+Shift+I 快捷键打开开发者工�?    mainWindow.webContents.on('before-input-event', (event, input) => {
+      if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) {
+        mainWindow.webContents.toggleDevTools();
+        event.preventDefault();
+      }
+    });
+    writeEarlyLog('[窗口] 主窗口创建完�?);
+  }
+  
+  /**
+   * 设置热重�?- 监视前端文件变化自动刷新
+   */
+  function setupHotReload() {
+    try {
+      const chokidar = require('chokidar');
+      const publicPath = path.join(__dirname, '..', 'vue-frontend', 'src');
+      
+      // 监视前端文件
+      const watcher = chokidar.watch([
+        path.join(publicPath, '**/*.vue'),
+        path.join(publicPath, '**/*.js'),
+        path.join(publicPath, '**/*.css')
+      ], {
+        ignored: /node_modules/,
+        persistent: true,
+        ignoreInitial: true
+      });
+      
+      let reloadTimeout = null;
+      
+      watcher.on('change', (filePath) => {
+        // 防抖
+        if (reloadTimeout) {
+          clearTimeout(reloadTimeout);
+        }
+        
+        reloadTimeout = setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.reloadIgnoringCache();
+          }
+        }, 300);
+      });
+      writeEarlyLog('[热重载] 热重载已启用');
+    } catch (err) {
+      writeEarlyLog(`[热重载] 热重载初始化失败: ${err.message}`);
+      // 热重载失败，静默忽略
+    }
+  }
+  
+  /**
+   * 查找 Python 可执行文件路�?   */
+  function findPythonExecutable(extraPaths, searchPaths) {
+    const fs = require('fs');
+    const pathModule = require('path');
+  
+    // 先从 PATH 中查�?    for (const dir of extraPaths) {
+      const exe = pathModule.join(dir, 'python.exe');
+      if (fs.existsSync(exe)) return exe;
+      // 也检�?Scripts 目录（虚拟环境）
+      const scripts = pathModule.join(dir, 'Scripts', 'python.exe');
+      if (fs.existsSync(scripts)) return scripts;
+    }
+  
+    // 从常见安装路径中查找
+    for (const base of searchPaths) {
+      try {
+        const matches = require('child_process').execSync(
+          `dir /s /b "${base}\\python.exe" 2>nul`,
+          { encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, timeout: 10000 }
+        );
+        const lines = matches.trim().split('\r\n');
+        if (lines.length > 0 && lines[0]) {
+          return lines[lines.length - 1].trim();
+        }
+      } catch {}
+    }
+  
+    // 回退�?PATH 中的 python
+    for (const dir of extraPaths) {
+      const exe = pathModule.join(dir, 'python.exe');
+      if (fs.existsSync(exe)) return exe;
+    }
+  
+    return null;
+  }
+  
+  /**
+   * 解码 Windows 命令行输出（UTF-8�?   */
+  function decodeOutput(buffer) {
+    try {
+      return buffer.toString('utf-8');
+    } catch {
+      return buffer.toString('ascii');
+    }
+  }
+  
+  /**
+   * 等待 Python 后端就绪
+   */
+  async function waitForPythonBackend(maxWait = 30000, interval = 500) {
+    const http = require('http');
+    const startTime = Date.now();
+    let lastError = null;
+    
+    writeEarlyLog(`[后端] 开始等�?Python 后端就绪，超时时�? ${maxWait}ms`);
+    
+    while (Date.now() - startTime < maxWait) {
+      try {
+        const isReady = await new Promise((resolve, reject) => {
+          const req = http.get('http://127.0.0.1:7898/api/v1/health', (res) => {
+            let data = '';
+            res.on('data', chunk => data += chunk);
+            res.on('end', () => {
+              if (res.statusCode === 200) {
+                resolve(true);
+              } else {
+                reject(new Error(`Status: ${res.statusCode}`));
+              }
+            });
+          });
+          req.on('error', (err) => {
+            reject(err);
+          });
+          req.setTimeout(2000, () => {
+            req.destroy();
+            reject(new Error('Timeout'));
+          });
+        });
+        
+        if (isReady) {
+          writeEarlyLog('[后端] Python 后端已就�?);
+          return true;
+        }
+      } catch (err) {
+        lastError = err.message;
+        writeEarlyLog(`[后端] 等待�?.. (${err.message})`);
+        await new Promise(r => setTimeout(r, interval));
+      }
+    }
+    
+    writeEarlyLog(`[后端] Python 后端启动超时: ${lastError}`);
+    return false;
+  }
+  
+  /**
+   * 杀掉占用指定端口的所有进程（Windows�?   */
+  function killPortProcesses(port) {
+    if (process.platform !== 'win32') return;
+    try {
+      writeEarlyLog(`[后端] 检查端�?${port} 占用情况...`);
+      const { execSync } = require('child_process');
+      // �?netstat 查找端口占用进程
+      const output = execSync(`netstat -ano`, { encoding: 'utf8', timeout: 10000 });
+      let killed = false;
+      for (const line of output.split('\n')) {
+        if (line.includes(`:${port}`) && line.includes('LISTENING')) {
+          const parts = line.trim().split(/\s+/);
+          const pid = parts[parts.length - 1];
+          if (pid && /^\d+$/.test(pid)) {
+            try {
+              execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore', timeout: 5000 });
+              writeEarlyLog(`[后端] 已终止占用端�?${port} 的进�?PID=${pid}`);
+              killed = true;
+            } catch {}
+          }
+        }
+      }
+      if (!killed) {
+        writeEarlyLog(`[后端] 端口 ${port} 未被占用`);
+      }
+    } catch (err) {
+      writeEarlyLog(`[后端] 检查端口占用时出错: ${err.message}`);
+      // 忽略错误，继续尝试启�?    }
+  }
+  
+  /**
+   * 启动 Python 后端服务
+   */
+  function startPythonBackend() {
+    writeEarlyLog('[后端] 开始启�?Python 后端...');
+    
+    // 启动前先杀掉端�?7898 上的旧进程，避免 Address already in use
+    killPortProcesses(PYTHON_PORT);
+  
+    if (isPackaged) {
+      writeEarlyLog(`[后端] 打包模式 - 查找 Python 后端: ${PACKAGED_PYTHON_EXE}`);
+      
+      if (!fs.existsSync(PACKAGED_PYTHON_EXE)) {
+        writeEarlyLog(`[错误] Python 后端文件不存�? ${PACKAGED_PYTHON_EXE}`);
+        log.error('[Backend] 错误: 找不�?Python 后端可执行文�?);
+        log.error(`[Backend] 期望路径: ${PACKAGED_PYTHON_EXE}`);
+        return;
+      }
+      writeEarlyLog('[后端] Python 后端文件存在');
+  
+      try {
+        writeEarlyLog('[后端] 正在启动 Python 后端进程...');
+        writeEarlyLog(`[后端] 工作目录: ${path.dirname(PACKAGED_PYTHON_EXE)}`);
+        
+        pythonProcess = spawn(PACKAGED_PYTHON_EXE, [], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          cwd: path.dirname(PACKAGED_PYTHON_EXE),
+          env: {
+            ...process.env,
+            PYTHONUNBUFFERED: '1',
+            PYTHONIOENCODING: 'utf-8',
+            PYTHONUTF8: '1',
+          },
+          shell: false
+        });
+        
+        writeEarlyLog(`[后端] Python 进程已启动，PID: ${pythonProcess.pid}`);
+      } catch (err) {
+        writeEarlyLog(`[错误] 启动 Python 进程失败: ${err.message}`);
+        writeEarlyLog(`[错误] 详细错误: ${err.stack || '�?}`);
+        log.error('[Backend] spawn 失败: ' + err.message);
+        log.error('[Backend] 详细错误: ' + (err.stack || '�?));
+        return;
+      }
+    } else if (process.platform === 'win32') {
+      // 优先使用项目 .venv（包含所有依赖，包括新增�?aiohttp�?      const projectRoot = path.join(__dirname, '..');
+      const venvPython = path.join(projectRoot, '.venv', 'Scripts', 'python.exe');
+      if (fs.existsSync(venvPython)) {
+        writeEarlyLog(`[后端] 开发模�?- 使用虚拟环境 Python: ${venvPython}`);
+        pythonProcess = spawn(venvPython, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          cwd: projectRoot,
+          env: {
+            ...process.env,
+            PYTHONUNBUFFERED: '1',
+            PYTHONIOENCODING: 'utf-8',
+            PYTHONUTF8: '1',
+          },
+          shell: false
+        });
+      } else {
+        // .venv 不存在时回退到系�?Python
+        const PATH = process.env.PATH || '';
+        const searchPaths = [
+          path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python'),
+          'C:\\Python*',
+          'C:\\Program Files\\Python*',
+          'C:\\Program Files (x86)\\Python*',
+          path.join(process.env.APPDATA || '', 'Python'),
+        ];
+        const extraPaths = PATH.split(';').filter(p => p);
+        const pythonExe = findPythonExecutable(extraPaths, searchPaths);
+        if (!pythonExe) {
+          writeEarlyLog('[错误] 未找�?python.exe');
+          log.error('未找�?python.exe，请确保 Python 已安装并加入 PATH');
+          return;
+        }
+        writeEarlyLog(`[后端] 开发模�?- 使用系统 Python: ${pythonExe}`);
+        pythonProcess = spawn(pythonExe, ['-X', 'utf8=1', '-u', PYTHON_SCRIPT], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          cwd: path.join(__dirname, '..'),
+          env: {
+            ...process.env,
+            PYTHONUNBUFFERED: '1',
+            PYTHONIOENCODING: 'utf-8',
+            PYTHONUTF8: '1'
+          },
+          shell: false
+        });
+      }
+    } else {
+      // Unix/Mac
+      writeEarlyLog('[后端] Unix/Mac 模式 - 使用 python3');
+      pythonProcess = spawn('python3', ['-u', PYTHON_SCRIPT], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: path.join(__dirname, '..'),
+        env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' }
+      });
+    }
+  
+    // 捕获标准输出
+    pythonProcess.stdout.on('data', (data) => {
+      const message = decodeOutput(data).trim();
+      if (message) {
+        writeEarlyLog(`[Python stdout] ${message}`);
+        console.log('[Python] ' + message);
+        if (mainWindow) {
+          mainWindow.webContents.send('python-log', { type: 'stdout', message });
+        }
+      }
+    });
+  
+    // 捕获标准错误
+    pythonProcess.stderr.on('data', (data) => {
+      const message = decodeOutput(data).trim();
+      if (message) {
+        writeEarlyLog(`[Python stderr] ${message}`);
+        console.error('[Python] ' + message);
+        log.error('[Python] ' + message);
+        if (mainWindow) {
+          mainWindow.webContents.send('python-log', { type: 'stderr', message });
+        }
+      }
+    });
+  
+    // 处理进程错误
+    pythonProcess.on('error', (err) => {
+      writeEarlyLog(`[错误] Python 进程错误: ${err.message}`);
+      writeEarlyLog(`[错误] 详细信息: ${err.stack || '�?}`);
+      log.error('[Backend] 启动 Python 进程失败: ' + err.message);
+      log.error('[Backend] 错误详情: ' + (err.stack || '�?));
+      if (mainWindow) {
+        mainWindow.webContents.send('python-error', { message: err.message });
+      }
+    });
+  
+    pythonProcess.on('exit', (code, signal) => {
+      writeEarlyLog(`[后端] Python 进程退出，退出码: ${code}，信�? ${signal}`);
+      log.info(`[Backend] Python 进程退出，退出码: ${code}，信�? ${signal}`);
+      if (mainWindow) {
+        mainWindow.webContents.send('python-exit', { code, signal });
+      }
+      if (process.platform === 'win32' && pythonProcess && pythonProcess.pid) {
+        spawn('cmd', ['/c', 'taskkill', '/F', '/T', '/PID', String(pythonProcess.pid)], { stdio: 'ignore' });
+      }
+      pythonProcess = null;
+  
+      // 进程退出后自动重启
+      writeEarlyLog('[后端] 准备重启 Python 后端...');
+      log.info('[Backend] 准备重启 Python 后端...');
+      startPythonBackend();
+    });
+  }
+  
+  /**
+   * 停止 Python 后端服务
+   */
+  function stopPythonBackend() {
+    writeEarlyLog('[后端] 停止 Python 后端...');
+    if (pythonProcess) {
+      if (process.platform === 'win32') {
+        spawn('cmd', ['/c', 'taskkill', '/F', '/T', '/PID', String(pythonProcess.pid)], { stdio: 'ignore' });
+      } else {
+        pythonProcess.kill('SIGTERM');
+      }
+      pythonProcess = null;
+    }
+    writeEarlyLog('[后端] Python 后端已停�?);
+  }
+  
+  // IPC 处理�?  ipcMain.handle('get-python-status', async () => {
+    return pythonProcess !== null;
+  });
+  
+  ipcMain.handle('restart-python', async () => {
+    stopPythonBackend();
+    startPythonBackend();
+    return true;
+  });
+  
+  // Proxy all backend API calls from renderer �?Python backend (port 7898)
+  const http = require('http');
+  
+  function httpRequest(method, hostname, port, path, body) {
+    return new Promise((resolve, reject) => {
+      const bodyStr = body ? JSON.stringify(body) : undefined;
+      const options = {
+        hostname,
+        port,
+        path,
+        method: method || 'GET',
+        headers: bodyStr
+          ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bodyStr) }
+          : {},
+      };
+      const req = http.request(options, (res) => {
+        let data = '';
+        res.on('data', chunk => { data += chunk; });
+        res.on('end', () => {
+          try { resolve(JSON.parse(data)); }
+          catch { resolve(data); }
+        });
+      });
+      req.on('error', (err) => { reject(err); });
+      if (bodyStr) { req.write(bodyStr); }
+      req.end();
+    });
+  }
+  
+  ipcMain.handle('api-call', async (event, method, path, body) => {
+    try {
+      return await httpRequest(method, '127.0.0.1', PYTHON_PORT, path, body);
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+  
+  // 应用就绪事件
+  app.on('ready', () => {
+    writeEarlyLog('[应用] Electron 应用就绪');
+    createWindow();
+    startPythonBackend();
+  });
+  
+  // 所有窗口关闭事�?  app.on('window-all-closed', () => {
+    writeEarlyLog('[应用] 所有窗口已关闭');
+    stopPythonBackend();
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+  
+  // 激活事�?  app.on('activate', () => {
+    if (mainWindow === null) {
+      writeEarlyLog('[应用] 重新激活应�?);
+      createWindow();
+    }
+  });
+  
+  // 进程退出事�?  process.on('exit', (code) => {
+    writeEarlyLog(`[应用] 进程退出，退出码: ${code}`);
+  });
+  
+  // 未捕获异常处�?  process.on('uncaughtException', (err) => {
+    writeEarlyLog(`[错误] 未捕获异�? ${err.message}`);
+    writeEarlyLog(`[错误] 堆栈: ${err.stack}`);
+    log.error('[Main] 未捕获异�? ' + err.message);
+    log.error('[Main] 堆栈: ' + err.stack);
+    process.exit(1);
+  });
+  
+  writeEarlyLog('[启动] Electron 主进程初始化完成');
+  
+} catch (err) {
+  writeEarlyLog(`[致命错误] 启动失败: ${err.message}`);
+  writeEarlyLog(`[致命错误] 堆栈: ${err.stack || '�?}`);
+  console.error(`[FATAL] 启动失败: ${err.message}`);
+  console.error(`[FATAL] 堆栈: ${err.stack || '�?}`);
+  process.exit(1);
+}
+    mainWindow.show();
+  });
+
+  // isDev = true  => Vite dev server at http://localhost:5173
+  // isDev = false => packaged mode (nsis installed or win-unpacked)
+  //   __dirname = .../resources/app/  (asar: false)
+  //   extraResources from=vue-frontend/public/dist to=dist => .../resources/dist/
+  const isDev = process.argv.includes('--dev');
+
+  // 打包后的前端资源位于 resources/dist
+  const extraDistPath = isPackaged
+    ? path.join(process.resourcesPath, 'dist')
+    : path.join(__dirname, '..', 'dist');
+  const frontendIndex = path.join(extraDistPath, 'index.html');
+
+  if (isDev) {
+    mainWindow.loadURL('http://localhost:5173');
+  } else if (fs.existsSync(frontendIndex)) {

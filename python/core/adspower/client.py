@@ -304,6 +304,7 @@ class AdsPowerClient:
         proxy_user: str = "",
         proxy_password: str = "",
         proxyid: str = "",
+        proxy_soft: str = "other",
         tabs: Optional[List[str]] = None,
         fingerprint_config: Optional[Dict[str, Any]] = None,
         platform_account: Optional[List[Dict[str, Any]]] = None,
@@ -333,6 +334,7 @@ class AdsPowerClient:
             proxy_user: 代理用户名
             proxy_password: 代理密码
             proxyid: 随机代理 ID
+            proxy_soft: 代理软件类型 (other/no_proxy/brightdata 等)
             tabs: 启动时打开的标签页
             fingerprint_config: 指纹配置
             platform_account: 平台账号列表
@@ -361,7 +363,21 @@ class AdsPowerClient:
             payload["ip"] = ip
         if ipchecker:
             payload["ipchecker"] = ipchecker
-        if proxy_type and proxy_type != "none":
+        
+        # 使用 user_proxy_config 配置代理（新方式）
+        if proxy_soft and proxy_soft != "other":
+            user_proxy_config: Dict[str, Any] = {"proxy_soft": proxy_soft}
+            if proxy_type and proxy_type != "none":
+                user_proxy_config["proxy_type"] = proxy_type
+                user_proxy_config["proxy_host"] = proxy_host
+                user_proxy_config["proxy_port"] = proxy_port
+                if proxy_user:
+                    user_proxy_config["proxy_user"] = proxy_user
+                if proxy_password:
+                    user_proxy_config["proxy_password"] = proxy_password
+            payload["user_proxy_config"] = user_proxy_config
+        elif proxy_type and proxy_type != "none":
+            # 旧的 proxy 配置方式（兼容）
             payload["proxy"] = {
                 "type": proxy_type,
                 "host": proxy_host,
@@ -407,6 +423,7 @@ class AdsPowerClient:
         proxy_user: Optional[str] = None,
         proxy_password: Optional[str] = None,
         proxyid: Optional[str] = None,
+        proxy_soft: Optional[str] = None,
         tabs: Optional[List[str]] = None,
         fingerprint_config: Optional[Dict[str, Any]] = None,
         profile_tag_ids: Optional[List[str]] = None,
@@ -432,6 +449,7 @@ class AdsPowerClient:
             proxy_user: 代理用户名
             proxy_password: 代理密码
             proxyid: 随机代理 ID
+            proxy_soft: 代理软件类型 (other/no_proxy/brightdata 等)，使用 user_proxy_config 方式
             tabs: 启动时打开的标签页
             fingerprint_config: 指纹配置
             profile_tag_ids: 标签 ID 列表
@@ -457,7 +475,22 @@ class AdsPowerClient:
             payload["ip"] = ip
         if ipchecker is not None:
             payload["ipchecker"] = ipchecker
-        if no_proxy:
+        
+        # 使用 user_proxy_config 配置代理（新方式）
+        if proxy_soft and proxy_soft != "other":
+            user_proxy_config: Dict[str, Any] = {"proxy_soft": proxy_soft}
+            if proxy_type is not None and proxy_type != "none":
+                user_proxy_config["proxy_type"] = proxy_type
+                if proxy_host:
+                    user_proxy_config["proxy_host"] = proxy_host
+                if proxy_port:
+                    user_proxy_config["proxy_port"] = proxy_port
+                if proxy_user:
+                    user_proxy_config["proxy_user"] = proxy_user
+                if proxy_password:
+                    user_proxy_config["proxy_password"] = proxy_password
+            payload["user_proxy_config"] = user_proxy_config
+        elif no_proxy:
             payload["user_proxy_config"] = {"proxy_soft": "no_proxy"}
         elif proxy_type is not None:
             payload["proxy"] = {"type": proxy_type}

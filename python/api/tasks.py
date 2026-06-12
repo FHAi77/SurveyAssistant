@@ -360,6 +360,7 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
     proxy_user = proxy_config.username
     proxy_password = proxy_config.password
     proxyid = proxy_config.adspower_proxy_id
+    proxy_soft = proxy_config.proxy_soft
 
     # 获取当前 active provider
     active_config = await browser_manager.get_active_config()
@@ -421,29 +422,16 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
 
     else:
         # ── Octo one-time 路径 ─────────────────────────────────────────────────
-        # Octo 不维护持久 profile 列表，仅复用本任务 DB 中有 profile_uuid 的记录
+        # Octo one-time 模式每次启动都是全新的临时会话，不支持复用
+        # 每次都需要新建，不进行任何复用操作
         all_profile_ids: set = set()
         idle_records: list = []
-        reuse_list: list = []
-        reuse_from_existing: list = []
-        need_new = count
+        reuse_list: list = []  # Octo 不支持复用，始终为空
+        reuse_from_existing: list = []  # Octo 不支持从现有 Profile 复用
+        need_new = count  # Octo 每次都需要新建
         all_profiles: list = []
 
-        async with db.execute(
-            """
-            SELECT id, profile_uuid FROM browsers
-            WHERE task_id = ? AND status != 'running' AND profile_uuid IS NOT NULL AND profile_uuid != ''
-            """,
-            (task_id,)
-        ) as cursor:
-            async for row in cursor:
-                idle_records.append({"id": row[0], "profile_uuid": row[1]})
-
-        logger.info(f"[start_task {task_id}] Octo mode | DB idle records: {idle_records}")
-
-        # Octo 的 profile_uuid 来自之前创建的记录（uuid），直接复用
-        reuse_list = idle_records[:count]
-        need_new = max(count - len(reuse_list), 0)
+        logger.info(f"[start_task {task_id}] Octo mode | 每次启动全新会话，需要新建 {count} 个窗口")
 
     # 更新任务状态
     await db.execute(
@@ -523,7 +511,13 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
                 create_result = await adspower_manager.create_profile(
                     name=profile_name,
                     country=country or "US",
+                    proxy_type=proxy_type,
+                    proxy_host=proxy_host,
+                    proxy_port=proxy_port,
+                    proxy_user=proxy_user,
+                    proxy_password=proxy_password,
                     proxyid=proxyid,
+                    proxy_soft=proxy_soft,
                     os_type=body_os_type or os_type or "",
                     no_proxy=(not bool(proxyid)),
                     remark=f"任务 {task_id} 第 {i + 1} 个窗口",

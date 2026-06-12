@@ -11,7 +11,6 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 
 from core.database import get_db
-from core.adspower.manager import adspower_manager
 import aiosqlite
 
 router = APIRouter(prefix="/proxies", tags=["proxies"])
@@ -65,6 +64,7 @@ def _row_to_proxy(row) -> dict:
         "fail_count": row[10],
         "last_used_at": row[11],
         "created_at": row[12],
+        "remark": row[13] if len(row) > 13 else '',
     }
 
 
@@ -95,7 +95,7 @@ async def get_proxy_list(
     async with db.execute(
         """
         SELECT id, name, country, protocol, host, port, username, password,
-               adspower_proxy_id, is_active, fail_count, last_used_at, created_at
+               adspower_proxy_id, is_active, fail_count, last_used_at, created_at, remark
         FROM proxies WHERE is_active = 1
         ORDER BY id DESC
         LIMIT ? OFFSET ?
@@ -117,26 +117,16 @@ async def get_proxy_list(
 
 @router.post("/create")
 async def create_proxy(body: ProxyCreate, db: aiosqlite.Connection = Depends(get_db)):
-    """创建代理，同步到 AdsPower"""
+    """创建代理，仅本地存储，不同步到 AdsPower"""
     try:
-        # 1. 先在 AdsPower 中创建代理
-        adspower_proxy_id = await adspower_manager.create_adspower_proxy(
-            proxy_type=body.protocol,
-            host=body.host,
-            port=str(body.port),
-            user=body.user or "",
-            password=body.password or "",
-            remark=body.remark or body.name,
-        )
-
-        # 2. 存入本地 DB
+        # 仅存入本地 DB，不再同步到 AdsPower
         cursor = await db.execute(
             """
-            INSERT INTO proxies (name, country, protocol, host, port, username, password, remark, adspower_proxy_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO proxies (name, country, protocol, host, port, username, password, remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (body.name, body.country, body.protocol, body.host, int(body.port),
-             body.user or None, body.password or None, body.remark or '', adspower_proxy_id or None)
+             body.user or None, body.password or None, body.remark or '')
         )
         proxy_id = cursor.lastrowid
         await db.commit()
@@ -144,7 +134,7 @@ async def create_proxy(body: ProxyCreate, db: aiosqlite.Connection = Depends(get
         async with db.execute(
             """
             SELECT id, name, country, protocol, host, port, username, password,
-                   adspower_proxy_id, is_active, fail_count, last_used_at, created_at
+                   adspower_proxy_id, is_active, fail_count, last_used_at, created_at, remark
             FROM proxies WHERE id = ?
             """,
             (proxy_id,)
@@ -158,24 +148,9 @@ async def create_proxy(body: ProxyCreate, db: aiosqlite.Connection = Depends(get
 
 @router.post("/update")
 async def update_proxy(body: ProxyUpdate, db: aiosqlite.Connection = Depends(get_db)):
-    """更新代理，同步到 AdsPower"""
-    async with db.execute(
-        "SELECT adspower_proxy_id, protocol, host, port, username, password, remark FROM proxies WHERE id = ?",
-        (body.proxy_id,)
-    ) as cursor:
-        row = await cursor.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="代理不存在")
-        adspower_proxy_id = row[0]
-
+    """更新代理，仅本地存储，不同步到 AdsPower"""
     updates = []
     params = []
-    new_protocol = body.protocol if body.protocol is not None else row[1]
-    new_host = body.host if body.host is not None else row[2]
-    new_port = str(body.port) if body.port is not None else str(row[3])
-    new_user = body.user if body.user is not None else (row[4] or "")
-    new_password = body.password if body.password is not None else (row[5] or "")
-    new_remark = body.remark if body.remark is not None else (row[6] or "")
 
     if body.name is not None:
         updates.append("name = ?")
@@ -208,22 +183,10 @@ async def update_proxy(body: ProxyUpdate, db: aiosqlite.Connection = Depends(get
         )
         await db.commit()
 
-        # 同步到 AdsPower
-        if adspower_proxy_id:
-            await adspower_manager.update_adspower_proxy(
-                proxy_id=adspower_proxy_id,
-                proxy_type=new_protocol,
-                host=new_host,
-                port=new_port,
-                user=new_user,
-                password=new_password,
-                remark=new_remark,
-            )
-
     async with db.execute(
         """
         SELECT id, name, country, protocol, host, port, username, password,
-               adspower_proxy_id, is_active, fail_count, last_used_at, created_at
+               adspower_proxy_id, is_active, fail_count, last_used_at, created_at, remark
         FROM proxies WHERE id = ?
         """,
         (body.proxy_id,)
@@ -234,24 +197,11 @@ async def update_proxy(body: ProxyUpdate, db: aiosqlite.Connection = Depends(get
 
 @router.post("/delete")
 async def delete_proxy(body: ProxyDelete, db: aiosqlite.Connection = Depends(get_db)):
-    """删除代理（软删除），同时从 AdsPower 删除"""
+    """删除代理（软删除），仅本地存储，不同步到 AdsPower"""
     if not body.proxy_ids:
         return {"success": True, "data": {"deleted": 0}}
 
     placeholders = ','.join('?' * len(body.proxy_ids))
-
-    # 查 adspower_proxy_id
-    async with db.execute(
-        f"SELECT adspower_proxy_id FROM proxies WHERE id IN ({placeholders})",
-        body.proxy_ids
-    ) as cursor:
-        rows = await cursor.fetchall()
-
-    # 从 AdsPower 删除
-    for row in rows:
-        adspower_id = row[0]
-        if adspower_id:
-            await adspower_manager.delete_adspower_proxy(adspower_id)
 
     # 软删除本地
     await db.execute(

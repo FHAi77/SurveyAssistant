@@ -108,15 +108,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"授权检查失败: {e}")
 
-    # 检查 AdsPower Browser 连接状态
-    try:
-        if await adspower_manager.health_check():
-            logger.info("AdsPower Browser 已连接")
-        else:
-            logger.warning("AdsPower Browser 未连接，请启动 AdsPower Browser")
-    except Exception as e:
-        logger.warning(f"连接 AdsPower Browser 失败: {e}")
-
     yield
 
     # 关闭时清理资源
@@ -207,12 +198,6 @@ app.include_router(personas.router, prefix="/api/v1")
 @app.get("/api/v1/health")
 async def health_check():
     """健康检查端点 - 检查服务状态"""
-    adspower_status = False
-    try:
-        adspower_status = await adspower_manager.health_check()
-    except Exception:
-        pass
-
     # 检查授权状态
     license_status = {"activated": False, "valid": False}
     try:
@@ -231,7 +216,6 @@ async def health_check():
         "success": True,
         "data": {
             "status": "healthy",
-            "adspower_connected": adspower_status,
             "database": "ok",
             "license": license_status
         }
