@@ -38,11 +38,12 @@
           <el-table-column prop="created_at" label="创建时间" width="180">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="330" fixed="right">
+          <el-table-column label="操作" width="380" fixed="right">
             <template #default="{ row }">
               <el-button size="small" @click="goDetail(row)">详情</el-button>
               <el-button size="small" type="primary" @click="handleStart(row)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">启动</el-button>
               <el-button v-if="row.running_windows > 0" size="small" type="danger" @click="handleStop(row)">停止</el-button>
+              <el-button size="small" @click="openAutomationConfig(row)">自动化配置</el-button>
               <el-button size="small" @click="handleEdit(row)">修改</el-button>
               <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
             </template>
@@ -79,6 +80,7 @@
           >
             停止任务
           </el-button>
+          <el-button @click="openAutomationConfig(currentTask)">自动化配置</el-button>
           <el-button @click="handleEdit(currentTask)">修改</el-button>
           <el-button type="danger" @click="handleDelete(currentTask)">删除</el-button>
         </div>
@@ -348,6 +350,14 @@
       </template>
     </el-dialog>
 
+    <!-- ========== 自动化配置弹窗 ========== -->
+    <AutomationConfigDialog
+      v-model="showAutomationConfig"
+      :task-id="automationConfigTaskId"
+      :task-name="automationConfigTaskName"
+      @saved="onAutomationConfigSaved"
+    />
+
     <!-- ========== 人工介入弹窗 ========== -->
     <HumanIntervention
       v-model="showHumanIntervention"
@@ -439,6 +449,7 @@ import {
   setBrowserAutomationEnabled,
 } from '../utils/api.js'
 import HumanIntervention from './HumanIntervention.vue'
+import AutomationConfigDialog from '../components/AutomationConfigDialog.vue'
 
 const emit = defineEmits(['navigate', 'automation-change'])
 
@@ -483,6 +494,9 @@ const licenseInfo = ref({ is_activated: false, is_trial: false, days_remaining: 
 const showCreateDialog = ref(false)
 const showStartDialog = ref(false)
 const showEditDialog = ref(false)
+const showAutomationConfig = ref(false)
+const automationConfigTaskId = ref(null)
+const automationConfigTaskName = ref('')
 
 const createFormRef = ref(null)
 const editFormRef = ref(null)
@@ -1106,6 +1120,18 @@ const stopStatusPoll = () => {
 
 const goSettings = () => {
   emit('navigate', 'settings')
+}
+
+// ========== 自动化配置 ==========
+
+const openAutomationConfig = (task) => {
+  automationConfigTaskId.value = task.id
+  automationConfigTaskName.value = task.name
+  showAutomationConfig.value = true
+}
+
+const onAutomationConfigSaved = () => {
+  // 配置保存后无需特殊处理，下次启动时生效
 }
 
 // ========== 自动化日志相关 ==========

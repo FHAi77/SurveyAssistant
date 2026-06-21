@@ -47,6 +47,16 @@ class EngineConfig:
     max_retries: int = 3
     auto_stop_keywords: str = ""
     random_delay_range: Tuple[int, int] = (500, 2000)
+    save_original_screenshot: bool = False
+    enable_click_execution: bool = True
+    screenshot_quality: int = 70
+    auto_restart_keywords: str = ""
+    max_restart_count: int = 5
+    captcha_threshold: float = 3.0
+    intervention_timeout: int = 600
+    auto_resume_on_timeout: bool = False
+    page_stable_max_wait: int = 15
+    page_stable_duration: int = 1
 
 
 @dataclass
@@ -72,6 +82,7 @@ class SurveyEngine:
         slot_id: str,
         config: Optional[EngineConfig] = None,
         auto_stop_keywords: str = "",
+        automation_ctrl_cfg: Optional[Dict[str, Any]] = None,
     ):
         self.task_id = task_id
         self.browser_id = browser_id
@@ -80,6 +91,7 @@ class SurveyEngine:
         self.slot_id = slot_id
         self.config = config or EngineConfig()
         self.auto_stop_keywords = auto_stop_keywords or ""
+        self.automation_ctrl_cfg = automation_ctrl_cfg or {}
         # 编译停止关键词正则
         self._stop_keywords_re: Optional[re.Pattern] = None
         if self.auto_stop_keywords:
@@ -104,10 +116,12 @@ class SurveyEngine:
         self.human_mgr = HumanInterventionManager()
 
         # 自动化配置
-        self.automation_config = AutomationConfig(
-            enable_automation=self.config.enable_automation,
-            random_delay_range=self.config.random_delay_range,
-        )
+        ac_kwargs = {
+            "enable_automation": self.config.enable_automation and self.config.enable_click_execution,
+            "random_delay_range": self.config.random_delay_range,
+        }
+        ac_kwargs.update(self.automation_ctrl_cfg)
+        self.automation_config = AutomationConfig(**ac_kwargs)
 
         logger.info(f"[SurveyEngine] 初始化 task={task_id} slot={slot_id} session={self.session_id}")
 
@@ -445,6 +459,7 @@ class SurveyEngineThread(threading.Thread):
         slot_id: str,
         config: Optional[EngineConfig] = None,
         auto_stop_keywords: str = "",
+        automation_ctrl_cfg: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(daemon=True)
         self.task_id = task_id
@@ -454,6 +469,7 @@ class SurveyEngineThread(threading.Thread):
         self.slot_id = slot_id
         self.config = config
         self.auto_stop_keywords = auto_stop_keywords
+        self.automation_ctrl_cfg = automation_ctrl_cfg or {}
         self.loop: asyncio.AbstractEventLoop = None
         self._stop_event = threading.Event()
         self._engine: Optional[SurveyEngine] = None
@@ -470,6 +486,7 @@ class SurveyEngineThread(threading.Thread):
                 slot_id=self.slot_id,
                 config=self.config,
                 auto_stop_keywords=self.auto_stop_keywords,
+                automation_ctrl_cfg=self.automation_ctrl_cfg,
             )
             self._engine = engine
             self.loop.run_until_complete(engine.run())

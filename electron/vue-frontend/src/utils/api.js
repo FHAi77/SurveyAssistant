@@ -304,3 +304,21 @@ export function maskProxyUrl(url) {
     ? `${parts[0]}:${parts[1]}:${parts[2]}:****`
     : url
 }
+
+// ========== Automation Config API ==========
+
+export async function getAutomationConfig(taskId) {
+  return request('GET', `/tasks/${taskId}/automation-config`, null)
+}
+
+export async function updateAutomationConfig(taskId, data) {
+  return request('PUT', `/tasks/${taskId}/automation-config`, data)
+}
+
+export async function resetAutomationConfig(taskId) {
+  return request('POST', `/tasks/${taskId}/automation-config/reset`, null)
+}
+
+export async function getDefaultAutomationConfig() {
+  return request('GET', '/tasks/automation-config/default', null)
+}

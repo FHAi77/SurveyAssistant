@@ -195,6 +195,38 @@ async def migrate():
             """)
             logger.info("[DB Migration] 创建表: human_interventions")
 
+        # ── 9. 表：task_automation_configs ────────────────────────────────
+        if "task_automation_configs" not in existing_tables:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS task_automation_configs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL UNIQUE,
+                    enable_automation INTEGER NOT NULL DEFAULT 1,
+                    enable_vision_cache INTEGER NOT NULL DEFAULT 1,
+                    max_retries INTEGER NOT NULL DEFAULT 3,
+                    random_delay_min INTEGER NOT NULL DEFAULT 500,
+                    random_delay_max INTEGER NOT NULL DEFAULT 2000,
+                    click_retry_times INTEGER NOT NULL DEFAULT 3,
+                    page_load_timeout INTEGER NOT NULL DEFAULT 30000,
+                    next_button_timeout INTEGER NOT NULL DEFAULT 15000,
+                    element_stable_duration INTEGER NOT NULL DEFAULT 1000,
+                    page_stable_max_wait INTEGER NOT NULL DEFAULT 15,
+                    page_stable_duration INTEGER NOT NULL DEFAULT 1,
+                    captcha_threshold REAL NOT NULL DEFAULT 3.0,
+                    intervention_timeout INTEGER NOT NULL DEFAULT 600,
+                    auto_resume_on_timeout INTEGER NOT NULL DEFAULT 0,
+                    save_original_screenshot INTEGER NOT NULL DEFAULT 0,
+                    enable_click_execution INTEGER NOT NULL DEFAULT 1,
+                    screenshot_quality INTEGER NOT NULL DEFAULT 70,
+                    auto_restart_keywords TEXT NOT NULL DEFAULT '',
+                    max_restart_count INTEGER NOT NULL DEFAULT 5,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+                )
+            """)
+            logger.info("[DB Migration] 创建表: task_automation_configs")
+
         await db.commit()
         logger.info("[DB Migration] 数据库迁移完成")
 
@@ -285,3 +317,97 @@ async def update_session_status(session_id: str, status: str) -> None:
                 (status, session_id),
             )
         await db.commit()
+
+
+# ── task_automation_configs 辅助函数 ──────────────────────────────────────────
+
+_DEFAULT_AUTOMATION_CONFIG = {
+    "enable_automation": 1,
+    "enable_vision_cache": 1,
+    "max_retries": 3,
+    "random_delay_min": 500,
+    "random_delay_max": 2000,
+    "click_retry_times": 3,
+    "page_load_timeout": 30000,
+    "next_button_timeout": 15000,
+    "element_stable_duration": 1000,
+    "page_stable_max_wait": 15,
+    "page_stable_duration": 1,
+    "captcha_threshold": 3.0,
+    "intervention_timeout": 600,
+    "auto_resume_on_timeout": 0,
+    "save_original_screenshot": 0,
+    "enable_click_execution": 1,
+    "screenshot_quality": 70,
+    "auto_restart_keywords": "",
+    "max_restart_count": 5,
+}
+
+
+async def ensure_automation_config(task_id: int) -> dict:
+    """确保任务存在自动化配置记录，不存在则创建默认配置"""
+    async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
+        async with db.execute(
+            "SELECT * FROM task_automation_configs WHERE task_id = ?", (task_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row:
+                return dict(row)
+
+        # 不存在则插入默认配置
+        cols = ", ".join(_DEFAULT_AUTOMATION_CONFIG.keys())
+        placeholders = ", ".join(["?"] * len(_DEFAULT_AUTOMATION_CONFIG))
+        await db.execute(
+            f"INSERT INTO task_automation_configs (task_id, {cols}) VALUES (?, {placeholders})",
+            (task_id, *_DEFAULT_AUTOMATION_CONFIG.values()),
+        )
+        await db.commit()
+
+        async with db.execute(
+            "SELECT * FROM task_automation_configs WHERE task_id = ?", (task_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else {}
+
+
+async def get_automation_config(task_id: int) -> dict | None:
+    """获取任务的自动化配置"""
+    async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
+        async with db.execute(
+            "SELECT * FROM task_automation_configs WHERE task_id = ?", (task_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+
+async def update_automation_config(task_id: int, updates: dict) -> dict:
+    """更新任务的自动化配置"""
+    allowed = set(_DEFAULT_AUTOMATION_CONFIG.keys())
+    valid_updates = {k: v for k, v in updates.items() if k in allowed}
+    if not valid_updates:
+        raise ValueError("无有效更新字段")
+
+    async with aiosqlite.connect(db_path) as db:
+        await _configure_db(db)
+        # 确保记录存在
+        async with db.execute(
+            "SELECT id FROM task_automation_configs WHERE task_id = ?", (task_id,)
+        ) as cursor:
+            if not await cursor.fetchone():
+                await ensure_automation_config(task_id)
+
+        set_clause = ", ".join([f"{k} = ?" for k in valid_updates.keys()])
+        set_clause += ", updated_at = CURRENT_TIMESTAMP"
+        await db.execute(
+            f"UPDATE task_automation_configs SET {set_clause} WHERE task_id = ?",
+            (*valid_updates.values(), task_id),
+        )
+        await db.commit()
+
+        async with db.execute(
+            "SELECT * FROM task_automation_configs WHERE task_id = ?", (task_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else {}

@@ -115,6 +115,35 @@ class Log(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class TaskAutomationConfig(Base):
+    """任务自动化配置数据模型"""
+    __tablename__ = "task_automation_configs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, unique=True)
+    enable_automation = Column(Integer, nullable=False, default=1)
+    enable_vision_cache = Column(Integer, nullable=False, default=1)
+    max_retries = Column(Integer, nullable=False, default=3)
+    random_delay_min = Column(Integer, nullable=False, default=500)
+    random_delay_max = Column(Integer, nullable=False, default=2000)
+    click_retry_times = Column(Integer, nullable=False, default=3)
+    page_load_timeout = Column(Integer, nullable=False, default=30000)
+    next_button_timeout = Column(Integer, nullable=False, default=15000)
+    element_stable_duration = Column(Integer, nullable=False, default=1000)
+    page_stable_max_wait = Column(Integer, nullable=False, default=15)
+    page_stable_duration = Column(Integer, nullable=False, default=1)
+    captcha_threshold = Column(Float, nullable=False, default=3.0)
+    intervention_timeout = Column(Integer, nullable=False, default=600)
+    auto_resume_on_timeout = Column(Integer, nullable=False, default=0)
+    save_original_screenshot = Column(Integer, nullable=False, default=0)
+    enable_click_execution = Column(Integer, nullable=False, default=1)
+    screenshot_quality = Column(Integer, nullable=False, default=70)
+    auto_restart_keywords = Column(Text, nullable=False, default="")
+    max_restart_count = Column(Integer, nullable=False, default=5)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class License(Base):
     """授权信息数据模型"""
     __tablename__ = "licenses"

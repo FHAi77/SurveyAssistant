@@ -68,8 +68,10 @@ class WindowManager:
         auto_stop_keywords: str = "",
     ) -> Dict[str, Any]:
         """启动自动化引擎。automation_enabled 强制从 DB 读取，覆盖调用方传入的值。"""
-        # 强制从 DB 读取 per-window 开关，确保始终受 per-window 控制
         from core.database import db_path
+
+        # 读取 per-window 开关 + 任务级自动化配置
+        automation_config_row = None
         async with aiosqlite.connect(db_path) as db:
             await db.execute("PRAGMA journal_mode=WAL")
             await db.execute("PRAGMA busy_timeout=10000")
@@ -81,6 +83,20 @@ class WindowManager:
                 if row is not None and row[0] is not None:
                     automation_enabled = bool(row[0])
 
+            # 读取任务级自动化配置
+            async with db.execute(
+                """SELECT enable_automation, enable_vision_cache, max_retries,
+                           random_delay_min, random_delay_max, click_retry_times,
+                           page_load_timeout, next_button_timeout, element_stable_duration,
+                           page_stable_max_wait, page_stable_duration, captcha_threshold,
+                           intervention_timeout, auto_resume_on_timeout,
+                           save_original_screenshot, enable_click_execution, screenshot_quality,
+                           auto_restart_keywords, max_restart_count
+                   FROM task_automation_configs WHERE task_id = ?""",
+                (task_id,),
+            ) as cursor:
+                automation_config_row = await cursor.fetchone()
+
         with self._lock_inner:
             if browser_id in self._engines:
                 logger.warning(f"[WindowManager] 引擎已存在 browser={browser_id}，先停止")
@@ -91,11 +107,53 @@ class WindowManager:
                 SurveyEngineThread,
             )
 
-            cfg = EngineConfig(
-                enable_automation=automation_enabled,
-                enable_vision_cache=config.get("enable_vision_cache", True) if config else True,
-                auto_stop_keywords=auto_stop_keywords,
-            )
+            # 基础配置
+            cfg_kwargs = {
+                "enable_automation": automation_enabled,
+                "enable_vision_cache": config.get("enable_vision_cache", True) if config else True,
+                "auto_stop_keywords": auto_stop_keywords,
+            }
+
+            if automation_config_row:
+                try:
+                    (db_enable_automation, db_enable_vision_cache, db_max_retries,
+                     db_random_delay_min, db_random_delay_max, db_click_retry_times,
+                     db_page_load_timeout, db_next_button_timeout, db_element_stable_duration,
+                     db_page_stable_max_wait, db_page_stable_duration, db_captcha_threshold,
+                     db_intervention_timeout, db_auto_resume_on_timeout,
+                     db_save_original_screenshot, db_enable_click_execution, db_screenshot_quality,
+                     db_auto_restart_keywords, db_max_restart_count) = automation_config_row
+                except ValueError:
+                    logger.warning(f"[WindowManager] 自动化配置行解析失败 task={task_id}")
+                    automation_ctrl_cfg = {}
+                else:
+                    cfg_kwargs.update({
+                        "enable_automation": bool(db_enable_automation) and automation_enabled,
+                        "enable_vision_cache": bool(db_enable_vision_cache),
+                        "max_retries": db_max_retries,
+                        "random_delay_range": (db_random_delay_min, db_random_delay_max),
+                        "save_original_screenshot": bool(db_save_original_screenshot),
+                        "enable_click_execution": bool(db_enable_click_execution),
+                        "screenshot_quality": db_screenshot_quality,
+                        "auto_restart_keywords": db_auto_restart_keywords or "",
+                        "max_restart_count": db_max_restart_count,
+                        "captcha_threshold": float(db_captcha_threshold) if db_captcha_threshold else 3.0,
+                        "intervention_timeout": int(db_intervention_timeout) if db_intervention_timeout else 600,
+                        "auto_resume_on_timeout": bool(db_auto_resume_on_timeout),
+                        "page_stable_max_wait": int(db_page_stable_max_wait) if db_page_stable_max_wait else 15,
+                        "page_stable_duration": int(db_page_stable_duration) if db_page_stable_duration else 1,
+                    })
+
+                    automation_ctrl_cfg = {
+                        "click_retry_times": db_click_retry_times,
+                        "page_load_timeout": db_page_load_timeout,
+                        "next_button_timeout": db_next_button_timeout,
+                        "element_stable_duration": db_element_stable_duration,
+                    }
+            else:
+                automation_ctrl_cfg = {}
+
+            cfg = EngineConfig(**cfg_kwargs)
 
             thread = SurveyEngineThread(
                 task_id=task_id,
@@ -105,6 +163,7 @@ class WindowManager:
                 slot_id=slot_id,
                 config=cfg,
                 auto_stop_keywords=auto_stop_keywords,
+                automation_ctrl_cfg=automation_ctrl_cfg,
             )
 
             thread.start()

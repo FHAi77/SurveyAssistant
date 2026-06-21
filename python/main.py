@@ -50,7 +50,7 @@ from core.engine.database_migration import migrate as sa_migrate
 from core.adspower.manager import adspower_manager
 from core.license import license_client
 from api import tasks, browsers, settings as settings_api, license_api, proxies, logs, personas
-from api import automation, vision, human
+from api import automation, vision, human, automation_config
 from core.log_handler import logger, setup_logging
 
 setup_logging()
@@ -193,6 +193,7 @@ app.include_router(automation.router, prefix="/api/v1")
 app.include_router(vision.router, prefix="/api/v1")
 app.include_router(human.router, prefix="/api/v1")
 app.include_router(personas.router, prefix="/api/v1")
+app.include_router(automation_config.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")

@@ -19,6 +19,7 @@ from core.browser.browser_manager import browser_manager
 from core.adspower.manager import adspower_manager
 from core.engine.window_manager import get_window_manager
 from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse, TaskStartRequest, BrowserInfo
+from core.engine.database_migration import ensure_automation_config
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -129,6 +130,12 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
     )
     task_id = cursor.lastrowid
     await db.commit()
+
+    # 自动创建默认自动化配置
+    try:
+        await ensure_automation_config(task_id)
+    except Exception as e:
+        logger.warning(f"[create_task] 创建默认自动化配置失败 task={task_id}: {e}")
 
     # 获取创建的任务（含代理名称）
     active_provider = await browser_manager.get_active_provider()
