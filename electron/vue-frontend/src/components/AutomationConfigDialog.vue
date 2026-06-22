@@ -27,6 +27,60 @@
         </el-form>
       </el-collapse-item>
 
+      <!-- 任务 Prompt -->
+      <el-collapse-item title="任务 Prompt" name="prompt">
+        <el-form label-width="160px" class="config-form">
+          <el-form-item label="任务 Prompt">
+            <el-input
+              v-model="form.task_prompt"
+              type="textarea"
+              :rows="5"
+              placeholder="画像要求/答题策略，例如：30岁左右，中等收入群体，不要选择其他选项"
+            />
+            <div class="form-hint">描述被访用户画像和答题约束，作为 LLM 生成答案的上下文</div>
+          </el-form-item>
+        </el-form>
+      </el-collapse-item>
+
+      <!-- 画像 Prompt -->
+      <el-collapse-item title="画像 Prompt" name="persona_prompt">
+        <el-form label-width="160px" class="config-form">
+          <el-form-item label="画像 Prompt">
+            <el-input
+              v-model="form.persona_prompt"
+              type="textarea"
+              :rows="5"
+              placeholder="约束窗口画像的生成范围和规则，例如：男性，25-35岁，本科及以上学历，IT/互联网行业"
+            />
+            <div class="form-hint">定义生成用户画像时的约束条件，包括年龄、性别、职业等范围限定</div>
+          </el-form-item>
+        </el-form>
+      </el-collapse-item>
+
+      <!-- 控制关键词 -->
+      <el-collapse-item title="控制关键词" name="control_keywords">
+        <el-form label-width="160px" class="config-form">
+          <el-form-item label="自停关键词">
+            <el-input
+              v-model="form.auto_stop_keywords"
+              type="textarea"
+              :rows="5"
+              placeholder="每行一个关键词，命中后自动停止自动化答题&#10;例如：&#10;感谢&#10;完成&#10;已提交"
+            />
+            <div class="form-hint">每行一个关键词，检测到任意一个即自动停止自动化答题</div>
+          </el-form-item>
+          <el-form-item label="自动重启关键词">
+            <el-input
+              v-model="form.auto_restart_keywords"
+              type="textarea"
+              :rows="5"
+              placeholder="每行一个关键词，命中后关闭窗口并重新打开&#10;例如：&#10;超时&#10;错误&#10;崩溃"
+            />
+            <div class="form-hint">每行一个关键词，命中后自动关闭窗口并重新打开</div>
+          </el-form-item>
+        </el-form>
+      </el-collapse-item>
+
       <!-- 执行参数 -->
       <el-collapse-item title="执行参数" name="execution">
         <el-form label-width="160px" class="config-form">
@@ -83,37 +137,6 @@
           <el-form-item label="验证码检测阈值">
             <el-input-number v-model="form.captcha_threshold" :min="1" :max="10" :precision="1" :step="0.5" />
             <span class="unit-label">(置信度 >= 此值触发人工介入)</span>
-          </el-form-item>
-        </el-form>
-      </el-collapse-item>
-
-      <!-- 人工介入 -->
-      <el-collapse-item title="人工介入" name="intervention">
-        <el-form label-width="160px" class="config-form">
-          <el-form-item label="介入等待超时">
-            <el-input-number v-model="form.intervention_timeout" :min="60" :max="3600" :step="60" />
-            <span class="unit-label">秒</span>
-          </el-form-item>
-          <el-form-item label="超时后自动恢复">
-            <el-switch v-model="form.auto_resume_on_timeout" />
-          </el-form-item>
-        </el-form>
-      </el-collapse-item>
-
-      <!-- 自动重启 -->
-      <el-collapse-item title="自动重启" name="restart">
-        <el-form label-width="160px" class="config-form">
-          <el-form-item label="自动重启关键词">
-            <el-input
-              v-model="form.auto_restart_keywords"
-              placeholder="用 | 分隔，命中后关闭窗口并重新打开"
-              clearable
-            />
-            <div class="form-hint">例如：超时|错误|崩溃</div>
-          </el-form-item>
-          <el-form-item label="最大重启次数">
-            <el-input-number v-model="form.max_restart_count" :min="1" :max="20" />
-            <span class="unit-label">次</span>
           </el-form-item>
         </el-form>
       </el-collapse-item>
@@ -177,13 +200,14 @@ const defaultForm = () => ({
   page_stable_max_wait: 15,
   page_stable_duration: 1,
   captcha_threshold: 3.0,
-  intervention_timeout: 600,
-  auto_resume_on_timeout: false,
   save_original_screenshot: false,
   enable_click_execution: true,
   screenshot_quality: 70,
   auto_restart_keywords: '',
   max_restart_count: 5,
+  task_prompt: '',
+  persona_prompt: '',
+  auto_stop_keywords: '',
 })
 
 const form = ref(defaultForm())
@@ -214,13 +238,14 @@ function normalizeConfig(raw) {
     page_stable_max_wait: data.page_stable_max_wait ?? 15,
     page_stable_duration: data.page_stable_duration ?? 1,
     captcha_threshold: data.captcha_threshold ?? 3.0,
-    intervention_timeout: data.intervention_timeout ?? 600,
-    auto_resume_on_timeout: dbToBool(data.auto_resume_on_timeout),
     save_original_screenshot: dbToBool(data.save_original_screenshot),
     enable_click_execution: dbToBool(data.enable_click_execution),
     screenshot_quality: data.screenshot_quality ?? 70,
     auto_restart_keywords: data.auto_restart_keywords ?? '',
     max_restart_count: data.max_restart_count ?? 5,
+    task_prompt: data.task_prompt ?? '',
+    persona_prompt: data.persona_prompt ?? '',
+    auto_stop_keywords: data.auto_stop_keywords ?? '',
   }
 }
 
@@ -263,13 +288,14 @@ async function handleSave() {
       page_stable_max_wait: form.value.page_stable_max_wait,
       page_stable_duration: form.value.page_stable_duration,
       captcha_threshold: form.value.captcha_threshold,
-      intervention_timeout: form.value.intervention_timeout,
-      auto_resume_on_timeout: boolToDb(form.value.auto_resume_on_timeout),
       save_original_screenshot: boolToDb(form.value.save_original_screenshot),
       enable_click_execution: boolToDb(form.value.enable_click_execution),
       screenshot_quality: form.value.screenshot_quality,
       auto_restart_keywords: form.value.auto_restart_keywords,
       max_restart_count: form.value.max_restart_count,
+      task_prompt: form.value.task_prompt,
+      persona_prompt: form.value.persona_prompt,
+      auto_stop_keywords: form.value.auto_stop_keywords,
     }
     await updateAutomationConfig(props.taskId, payload)
     ElMessage.success('配置已保存')
@@ -327,7 +353,7 @@ async function handleReset() {
 
 .form-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-top: 4px;
   line-height: 1.4;
 }
@@ -335,13 +361,13 @@ async function handleReset() {
 .unit-label {
   margin-left: 8px;
   font-size: 13px;
-  color: #606266;
+  color: var(--el-text-color-regular);
 }
 
 .range-separator {
   margin: 0 8px;
   font-size: 13px;
-  color: #606266;
+  color: var(--el-text-color-regular);
 }
 
 :deep(.el-collapse-item__header) {

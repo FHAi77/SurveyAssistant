@@ -17,6 +17,99 @@ async def _configure_db(db):
     db.row_factory = aiosqlite.Row
 
 
+async def _migrate_legacy_task_fields(db) -> None:
+    """一次性迁移：把原 tasks.task_prompt / tasks.auto_stop_keywords 同步到 task_automation_configs。
+
+    仅对尚未设置 task_prompt / auto_stop_keywords 的任务级配置记录生效，
+    避免覆盖用户在「自动化配置」弹窗中已经填好的内容。
+    """
+    try:
+        async with db.execute(
+            """
+            SELECT t.id, t.task_prompt, t.auto_stop_keywords
+            FROM tasks t
+            WHERE (t.task_prompt IS NOT NULL AND t.task_prompt != '')
+               OR (t.auto_stop_keywords IS NOT NULL AND t.auto_stop_keywords != '')
+            """
+        ) as cursor:
+            rows = await cursor.fetchall()
+    except Exception:
+        # 字段不存在（旧库）则跳过
+        return
+
+    if not rows:
+        return
+
+    migrated = 0
+    for row in rows:
+        task_id = row["id"]
+        legacy_prompt = row["task_prompt"] or ""
+        legacy_stop = row["auto_stop_keywords"] or ""
+        if not legacy_prompt and not legacy_stop:
+            continue
+
+        async with db.execute(
+            "SELECT task_prompt, auto_stop_keywords FROM task_automation_configs WHERE task_id = ?",
+            (task_id,),
+        ) as cursor:
+            cfg = await cursor.fetchone()
+
+        if cfg is None:
+            # 还没有配置行：插入一份带迁移值的默认配置
+            cols = ", ".join(_DEFAULT_AUTOMATION_CONFIG.keys())
+            placeholders = ", ".join(["?"] * len(_DEFAULT_AUTOMATION_CONFIG))
+            values = list(_DEFAULT_AUTOMATION_CONFIG.values())
+            # 覆盖 task_prompt / auto_stop_keywords
+            kw_index_prompt = list(_DEFAULT_AUTOMATION_CONFIG.keys()).index("task_prompt")
+            kw_index_stop = list(_DEFAULT_AUTOMATION_CONFIG.keys()).index("auto_stop_keywords")
+            values[kw_index_prompt] = legacy_prompt
+            values[kw_index_stop] = legacy_stop
+            await db.execute(
+                f"INSERT INTO task_automation_configs (task_id, {cols}) VALUES (?, {placeholders})",
+                (task_id, *values),
+            )
+        else:
+            # 已有配置行：仅在空值时填充（不覆盖用户已配置内容）
+            updates = []
+            params = []
+            if not (cfg["task_prompt"] or "") and legacy_prompt:
+                updates.append("task_prompt = ?")
+                params.append(legacy_prompt)
+            if not (cfg["auto_stop_keywords"] or "") and legacy_stop:
+                updates.append("auto_stop_keywords = ?")
+                params.append(legacy_stop)
+            if updates:
+                params.append(task_id)
+                await db.execute(
+                    f"UPDATE task_automation_configs SET {', '.join(updates)} WHERE task_id = ?",
+                    params,
+                )
+        migrated += 1
+
+    if migrated:
+        logger.info(f"[DB Migration] 从 tasks 迁移 task_prompt/auto_stop_keywords 到 task_automation_configs: {migrated} 条")
+
+
+def keywords_to_regex(keywords: str) -> str:
+    """将换行/竖线分隔的关键词转换为正则字符串。
+
+    支持的输入格式（自动归一化）：
+    - 换行分隔（推荐）：`感谢\\n完成\\n已提交`
+    - 竖线分隔（旧版）：`感谢|完成|已提交`
+    空行会被忽略，每个关键词会做 regex 转义。
+    """
+    if not keywords:
+        return ""
+    import re as _re
+    # 先把 | 替换为换行，统一处理
+    normalized = keywords.replace("|", "\n")
+    parts = [p.strip() for p in normalized.split("\n")]
+    parts = [p for p in parts if p]
+    if not parts:
+        return ""
+    return "|".join(_re.escape(p) for p in parts)
+
+
 async def migrate():
     """执行数据库迁移"""
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +289,19 @@ async def migrate():
             logger.info("[DB Migration] 创建表: human_interventions")
 
         # ── 9. 表：task_automation_configs ────────────────────────────────
-        if "task_automation_configs" not in existing_tables:
+        if "task_automation_configs" in existing_tables:
+            # 给已存在的表补齐字段（task_prompt / auto_stop_keywords 来自原 tasks 表的迁移）
+            tac_cols = await get_columns("task_automation_configs")
+            tac_add = {
+                "task_prompt": "ALTER TABLE task_automation_configs ADD COLUMN task_prompt TEXT NOT NULL DEFAULT ''",
+                "auto_stop_keywords": "ALTER TABLE task_automation_configs ADD COLUMN auto_stop_keywords TEXT NOT NULL DEFAULT ''",
+                "persona_prompt": "ALTER TABLE task_automation_configs ADD COLUMN persona_prompt TEXT NOT NULL DEFAULT ''",
+            }
+            for col, sql in tac_add.items():
+                if col not in tac_cols:
+                    await db.execute(sql)
+                    logger.info(f"[DB Migration] task_automation_configs 表新增字段: {col}")
+        elif "task_automation_configs" not in existing_tables:
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS task_automation_configs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,19 +318,25 @@ async def migrate():
                     page_stable_max_wait INTEGER NOT NULL DEFAULT 15,
                     page_stable_duration INTEGER NOT NULL DEFAULT 1,
                     captcha_threshold REAL NOT NULL DEFAULT 3.0,
-                    intervention_timeout INTEGER NOT NULL DEFAULT 600,
-                    auto_resume_on_timeout INTEGER NOT NULL DEFAULT 0,
                     save_original_screenshot INTEGER NOT NULL DEFAULT 0,
                     enable_click_execution INTEGER NOT NULL DEFAULT 1,
                     screenshot_quality INTEGER NOT NULL DEFAULT 70,
                     auto_restart_keywords TEXT NOT NULL DEFAULT '',
                     max_restart_count INTEGER NOT NULL DEFAULT 5,
+                    task_prompt TEXT NOT NULL DEFAULT '',
+                    persona_prompt TEXT NOT NULL DEFAULT '',
+                    auto_stop_keywords TEXT NOT NULL DEFAULT '',
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
                 )
             """)
             logger.info("[DB Migration] 创建表: task_automation_configs")
+
+        # 一次性数据迁移：把 task_prompt / auto_stop_keywords 从 tasks 同步到 task_automation_configs
+        # 必须在 task_automation_configs 表存在之后才能执行。
+        if "tasks" in existing_tables:
+            await _migrate_legacy_task_fields(db)
 
         await db.commit()
         logger.info("[DB Migration] 数据库迁移完成")
@@ -334,13 +445,14 @@ _DEFAULT_AUTOMATION_CONFIG = {
     "page_stable_max_wait": 15,
     "page_stable_duration": 1,
     "captcha_threshold": 3.0,
-    "intervention_timeout": 600,
-    "auto_resume_on_timeout": 0,
     "save_original_screenshot": 0,
     "enable_click_execution": 1,
     "screenshot_quality": 70,
     "auto_restart_keywords": "",
     "max_restart_count": 5,
+    "task_prompt": "",
+    "persona_prompt": "",
+    "auto_stop_keywords": "",
 }
 
 

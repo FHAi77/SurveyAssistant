@@ -19,7 +19,9 @@ from core.engine.automation_controller import AutomationConfig, AutomationContro
 from core.engine.coordinate_corrector import dispatch_bbox_correction
 from core.engine.coordinate_transformer import CoordinateTransformer
 from core.engine.database_migration import get_history_answers, get_persona
+from core.browser.browser_manager import get_active_browser_config
 from core.engine.screenshot_processor import capture_and_process_screenshot
+from core.engine.survey_engine import _select_work_page
 from core.engine.vision_analyzer import VisionAnalyzer
 
 router = APIRouter(prefix="/vision", tags=["vision"])
@@ -51,14 +53,17 @@ async def analyze_vision(
     if not ws_endpoint:
         raise HTTPException(status_code=400, detail="浏览器未连接")
 
-    # 查询任务配置
+    # 查询任务配置（task_prompt 来自 task_automation_configs，enable_vision_cache 兼容旧字段）
     async with db.execute(
-        "SELECT task_prompt, enable_vision_cache FROM tasks WHERE id = ?",
+        """SELECT tac.task_prompt, t.enable_vision_cache
+           FROM tasks t
+           LEFT JOIN task_automation_configs tac ON tac.task_id = t.id
+           WHERE t.id = ?""",
         (request.task_id,),
     ) as cursor:
         task_row = await cursor.fetchone()
 
-    task_prompt = task_row[0] if task_row else ""
+    task_prompt = (task_row[0] or "") if task_row else ""
     enable_cache = bool(task_row[1]) if task_row else True
 
     try:
@@ -70,10 +75,21 @@ async def analyze_vision(
         async with async_playwright() as p:
             browser = await p.chromium.connect_over_cdp(ws_endpoint)
             context = browser.contexts[0]
+
+            # 等待第二个 tab 出现，避免只选到启动页
+            for _ in range(30):
+                if len(context.pages) >= 2:
+                    break
+                await asyncio.sleep(0.1)
+
             if not context.pages:
                 return {"ok": False, "error": "无页面"}
 
-            page = context.pages[-1]
+            # 读取启动页 URL 并排除，选择任务页面
+            active_config = await get_active_browser_config()
+            defaults = active_config.get("default_launch_config") or {}
+            start_page_url = defaults.get("start_page") or "https://ipinfo.io/json"
+            page = _select_work_page(context.pages, exclude_url=start_page_url)
 
             # 截图
             screenshot_result = await capture_and_process_screenshot(

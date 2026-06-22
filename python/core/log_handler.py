@@ -72,7 +72,7 @@ def setup_logging():
     # ── 时间格式 ────────────────────────────────────────────────────────────
     time_fmt = "%Y-%m-%d %H:%M:%S"
 
-    # ── 控制台 handler：WARNING 及以上，彩色输出 ──────────────────────────────
+    # ── 控制台 handler：INFO 及以上，彩色输出 ──────────────────────────────
     console_fmt = (
         "<green>{time:YYYY-MM-DD HH:mm:ss}</green> "
         "<level>{level: <8}</level> "
@@ -81,14 +81,14 @@ def setup_logging():
     )
     logger.add(
         sys.stderr,
-        level="WARNING",          # 仅显示 WARNING 及以上
+        level="INFO",          # 显示 INFO 及以上，便于观察自动化执行
         format=console_fmt,
         colorize=True,
         backtrace=True,
         diagnose=False,
     )
 
-    # ── 常规日志文件：WARNING 及以上，简洁格式 ───────────────────────────────
+    # ── 常规日志文件：INFO 及以上，简洁格式 ───────────────────────────────
     log_file = log_dir / "survey_assistant.log"
     file_fmt = (
         "{time:" + time_fmt + "} "
@@ -98,7 +98,7 @@ def setup_logging():
     )
     logger.add(
         str(log_file),
-        level="WARNING",          # 仅记录 WARNING 及以上
+        level="INFO",          # 记录 INFO 及以上，便于排查自动化问题
         format=file_fmt,
         colorize=False,
         rotation=time(0, 0, 0),

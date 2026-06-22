@@ -147,7 +147,7 @@
           />
         </div>
 
-        <div class="form-hint" style="margin-top: 16px; color: #909399;">
+        <div class="form-hint" style="margin-top: 16px;">
           测试成功后即可切换。若测试失败请检查配置后重试，或暂时保留当前配置。
         </div>
       </div>
@@ -159,7 +159,7 @@
           title="确认切换指纹浏览器？"
         >
           <template #sub-title>
-            <div style="color: #606266; font-size: 14px; line-height: 1.8;">
+            <div class="confirm-message">
               <div>即将切换为 <strong>{{ switchForm.provider === 'adspower' ? 'AdsPower Browser' : 'Octo Browser' }}</strong></div>
               <div style="margin-top: 6px;">
                 切换后，新启动的任务将使用新的浏览器。<br />
@@ -377,7 +377,7 @@
         >
           重启后端服务
         </el-button>
-        <span style="font-size: 13px; color: #909399;">
+        <span class="restart-hint">
           重启期间自动化任务将中断，重启后自动重连。
         </span>
       </div>
@@ -778,9 +778,20 @@ onMounted(() => {
 
 .form-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   line-height: 1.5;
   margin-top: 4px;
+}
+
+.confirm-message {
+  color: var(--el-text-color-regular);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.restart-hint {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 
 .browser-radio-group {
@@ -828,7 +839,7 @@ onMounted(() => {
 }
 
 .browser-radio-group :deep(.el-radio__label .browser-radio-desc) {
-  color: #909399;
+  color: var(--el-text-color-secondary);
   font-size: 13px;
   line-height: 1.6;
   white-space: normal;

@@ -8,6 +8,7 @@
 - 控件类型信号：captcha / slider / geetest
 - 页面特征信号
 """
+import json
 from typing import Any, Dict, Optional
 
 from loguru import logger
@@ -52,7 +53,7 @@ class HumanVerificationDetector:
         self.threshold = threshold
 
     async def detect(self, page) -> tuple[bool, Dict[str, Any]]:
-        """检测页面是否包含人机验证
+        """检测页面是否包含人机验证（仅考虑可见元素/文本）
 
         Returns:
             (is_verification_page, details)
@@ -65,24 +66,22 @@ class HumanVerificationDetector:
             confidence = 0
             matched = []
 
-            # 控件类型检测（权重 3）
+            # 控件类型检测（权重 3），仅可见控件
             for cls in control_classes:
                 if any(kw in cls.lower() for kw in CONTROL_CLASSES):
                     confidence += 3
                     matched.append(f"control:{cls}")
 
-            # 强信号关键词（权重 3）
-            text_lower = page_text.lower()
-            html_lower = page_html.lower()
+            # 强信号关键词（权重 3），仅可见文本
             for kw in self.STRONG_KEYWORDS:
-                if kw.lower() in text_lower or kw.lower() in html_lower:
+                if await self._has_visible_keyword(page, kw):
                     confidence += 3
                     matched.append(f"strong:{kw}")
                     break
 
-            # 中等信号关键词（权重 2）
+            # 中等信号关键词（权重 2），仅可见文本
             for kw in self.MEDIUM_KEYWORDS:
-                if kw.lower() in text_lower or kw.lower() in html_lower:
+                if await self._has_visible_keyword(page, kw):
                     confidence += 2
                     matched.append(f"medium:{kw}")
                     break
@@ -128,17 +127,67 @@ class HumanVerificationDetector:
         except Exception:
             return ""
 
-    async def _get_captcha_classes(self, page) -> list:
-        """获取可疑 captcha 类名"""
+    def _is_visible_js(self) -> str:
+        """返回判断元素是否可见的 JS 函数体（供 evaluate 注入）"""
+        return """
+            function isVisible(el) {
+                if (!el) return false;
+                const style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+                    return false;
+                }
+                const rect = el.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) return false;
+                return true;
+            }
+        """
+
+    async def _has_visible_keyword(self, page, keyword: str) -> bool:
+        """检查页面中是否存在可见的指定关键词"""
         try:
+            js = self._is_visible_js()
+            script = """
+            () => {
+                __IS_VISIBLE_JS__
+                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+                const kw = __KEYWORD__;
+                const kwLower = kw.toLowerCase();
+                let node;
+                while (node = walker.nextNode()) {
+                    if (node.textContent.toLowerCase().includes(kwLower)) {
+                        let el = node.parentElement;
+                        while (el && el !== document.body) {
+                            if (!isVisible(el)) break;
+                            el = el.parentElement;
+                        }
+                        if (el === document.body) return true;
+                    }
+                }
+                return false;
+            }
+            """
+            script = script.replace("__IS_VISIBLE_JS__", js)
+            script = script.replace("__KEYWORD__", json.dumps(keyword))
+            return await page.evaluate(script)
+        except Exception:
+            return False
+
+    async def _get_captcha_classes(self, page) -> list:
+        """获取可疑 captcha 类名（仅可见元素）"""
+        try:
+            js = self._is_visible_js()
             return await page.evaluate("""() => {
-                const el = document.querySelector(
-                    '[class*="captcha"], [class*="slider"], [class*="geetest"], ' +
-                    '[id*="captcha"], [id*="slider"], [id*="geetest"], ' +
-                    '[class*="challenge"], [class*="turnstile"], [class*="hcaptcha"]'
-                );
-                if (!el) return [];
-                return [el.className, el.id].filter(Boolean);
+                """ + js + """
+                const selectors = '[class*="captcha"], [class*="slider"], [class*="geetest"], ' +
+                                  '[id*="captcha"], [id*="slider"], [id*="geetest"], ' +
+                                  '[class*="challenge"], [class*="turnstile"], [class*="hcaptcha"]';
+                const els = document.querySelectorAll(selectors);
+                for (const el of els) {
+                    if (isVisible(el)) {
+                        return [el.className, el.id].filter(Boolean);
+                    }
+                }
+                return [];
             }""") or []
         except Exception:
             return []

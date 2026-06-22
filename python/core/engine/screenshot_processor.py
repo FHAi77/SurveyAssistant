@@ -17,6 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
 
+from core.database import get_db_directory
+
 from loguru import logger
 from playwright.async_api import Page
 
@@ -46,16 +48,33 @@ class ScreenshotResult:
     saved_path: str
 
 
+class TargetClosedError(Exception):
+    """Page/Context/Browser 已关闭（CDP 连接断开）"""
+    pass
+
+
 class ScreenshotProcessor:
     """截图处理器"""
 
     def __init__(self, debug_dir: Optional[Path] = None, task_id: int = 0, profile_id: str = ""):
-        self.debug_dir = debug_dir
+        # 默认落盘到数据库目录下的 version/{raw,compressed}
+        self.debug_dir = debug_dir or (get_db_directory() / "version")
         self.task_id = task_id
         self.profile_id = profile_id
-        self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         if self.debug_dir:
             self.debug_dir.mkdir(parents=True, exist_ok=True)
+
+    def _is_target_closed(self, exc: Exception) -> bool:
+        """判断是否为连接断开类错误"""
+        err_str = str(exc)
+        return any(x in err_str for x in [
+            "TargetClosedError",
+            "Target page, context or browser has been closed",
+            "Protocol error",
+            "WebSocket",
+            "Connection closed",
+        ])
 
     async def capture_screenshot(
         self,
@@ -70,30 +89,57 @@ class ScreenshotProcessor:
 
         Returns:
             (截图字节, 错误信息, devicePixelRatio)
+            错误信息以 "CONNECTION_LOST:" 开头时表示 CDP 连接已断开
         """
         device_pixel_ratio = 1.0
+        connection_lost = False
+
         try:
             device_pixel_ratio = await page.evaluate("() => window.devicePixelRatio || 1.0")
-        except Exception:
-            pass
+        except Exception as e:
+            if self._is_target_closed(e):
+                logger.warning(f"[ScreenshotProcessor] devicePixelRatio 查询失败，CDP 连接已断开")
+                connection_lost = True
+            else:
+                logger.debug(f"[ScreenshotProcessor] devicePixelRatio 查询失败: {e}")
 
-        if is_mobile_mode:
+        if is_mobile_mode and not connection_lost:
             try:
                 await page.set_viewport_size({"width": 430, "height": 932})
                 await page.evaluate(
                     "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
                 )
-            except Exception:
-                pass
+            except Exception as e:
+                if self._is_target_closed(e):
+                    logger.warning("[ScreenshotProcessor] set_viewport_size 失败，CDP 连接已断开")
+                    connection_lost = True
+                else:
+                    logger.debug(f"[ScreenshotProcessor] set_viewport_size 失败: {e}")
+
+        # CDP 连接已断开，直接返回连接丢失错误
+        if connection_lost:
+            return None, "CONNECTION_LOST:CDP 连接已断开，浏览器窗口可能已关闭", device_pixel_ratio
 
         # 禁用动画
-        await self._disable_animations(page)
+        try:
+            await self._disable_animations(page)
+        except Exception as e:
+            if self._is_target_closed(e):
+                return None, "CONNECTION_LOST:CDP 连接已断开", device_pixel_ratio
 
         # 拦截字体请求
-        await self._intercept_fonts(page)
+        try:
+            await self._intercept_fonts(page)
+        except Exception as e:
+            if self._is_target_closed(e):
+                return None, "CONNECTION_LOST:CDP 连接已断开", device_pixel_ratio
 
         # 移除 HTML/BODY 高度约束（允许 full_page 截取完整内容）
-        await self._fix_page_height(page)
+        try:
+            await self._fix_page_height(page)
+        except Exception as e:
+            if self._is_target_closed(e):
+                return None, "CONNECTION_LOST:CDP 连接已断开", device_pixel_ratio
 
         img_bytes = None
         screen_err = None
@@ -117,6 +163,9 @@ class ScreenshotProcessor:
                 break
             except Exception as e:
                 screen_err = e
+                if self._is_target_closed(e):
+                    logger.warning(f"[ScreenshotProcessor] CDP 连接已断开，跳过截图: {repr(e)}")
+                    return None, "CONNECTION_LOST:CDP 连接已断开", device_pixel_ratio
                 logger.warning(f"[ScreenshotProcessor] full_page 截图失败 (attempt {attempt+1}): {repr(e)}")
 
         # 降级：视口截图
@@ -132,6 +181,8 @@ class ScreenshotProcessor:
                 logger.info("[ScreenshotProcessor] 降级为视口截图")
             except Exception as e:
                 screen_err = e
+                if self._is_target_closed(e):
+                    return None, "CONNECTION_LOST:CDP 连接已断开", device_pixel_ratio
                 logger.error(f"[ScreenshotProcessor] 视口截图也失败: {repr(e)}")
 
         return img_bytes, str(screen_err) if screen_err else None, device_pixel_ratio
@@ -200,8 +251,11 @@ class ScreenshotProcessor:
         img_bytes: bytes,
         max_edge: int = 10000,
         quality: int = 70,
+        md5: Optional[str] = None,
     ) -> Tuple[bytes, str, float, int, int]:
         """压缩并保存截图
+
+        标注前原图保存到 version/raw，标注后压缩图保存到 version/compressed。
 
         Returns:
             (压缩数据, 保存路径, 缩放比, 原始宽, 原始高)
@@ -227,10 +281,24 @@ class ScreenshotProcessor:
 
         # 保存文件
         if self.debug_dir:
-            filename = f"screenshot_{self.task_id}_{self.profile_id}_{self.timestamp}.jpg"
-            save_path = self.debug_dir / filename
-            save_path.write_bytes(compressed)
-            save_path_str = str(save_path)
+            file_hash = md5 or self.compute_md5(img_bytes)
+            base_name = f"screenshot_{self.task_id}_{self.profile_id}_{self.timestamp}_{file_hash}"
+
+            raw_dir = self.debug_dir / "raw"
+            compressed_dir = self.debug_dir / "compressed"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            compressed_dir.mkdir(parents=True, exist_ok=True)
+
+            raw_path = raw_dir / f"{base_name}.png"
+            compressed_path = compressed_dir / f"{base_name}.jpg"
+
+            raw_path.write_bytes(img_bytes)
+            compressed_path.write_bytes(compressed)
+
+            logger.info(
+                f"[ScreenshotProcessor] 截图已落盘: raw={raw_path}, compressed={compressed_path}"
+            )
+            save_path_str = str(compressed_path)
         else:
             save_path_str = ""
 
@@ -260,7 +328,7 @@ async def capture_and_process_screenshot(
         return {"ok": False, "error": err or "截图失败"}
 
     md5 = processor.compute_md5(raw_bytes)
-    compressed, save_path, scale, ow, oh = processor.compress_and_save(raw_bytes)
+    compressed, save_path, scale, ow, oh = processor.compress_and_save(raw_bytes, md5=md5)
     img_b64 = processor.to_base64(compressed)
 
     return {

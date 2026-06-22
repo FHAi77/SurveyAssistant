@@ -5,7 +5,6 @@
 提供自动化任务控制接口。
 """
 import asyncio
-import uuid
 from typing import Optional
 
 import aiosqlite
@@ -13,6 +12,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from loguru import logger
 from core.database import get_db
 from core.engine.window_manager import get_window_manager
+from core.engine.database_migration import get_history_answers, get_persona
 
 router = APIRouter(prefix="/automation", tags=["automation"])
 
@@ -26,16 +26,14 @@ async def start_automation(
     """启动自动化答题（按窗口粒度控制，每窗口独立判断 automation_enabled）"""
     wm = get_window_manager()
 
+    # task_prompt / auto_stop_keywords 由 window_manager.start_engine 自行从
+    # task_automation_configs 读取，此处不再从 tasks 表取。
     async with db.execute(
-        "SELECT task_prompt, auto_stop_keywords FROM tasks WHERE id = ?",
+        "SELECT id FROM tasks WHERE id = ?",
         (task_id,)
     ) as cursor:
-        row = await cursor.fetchone()
-        if not row:
+        if not await cursor.fetchone():
             raise HTTPException(status_code=404, detail="任务不存在")
-
-    task_prompt = row[0] or ""
-    auto_stop_keywords = row[1] or ""
 
     results = []
     for browser_id in browser_ids:
@@ -59,41 +57,43 @@ async def start_automation(
             results.append({"browser_id": browser_id, "ok": False, "reason": "浏览器 ws_endpoint 不存在"})
             continue
 
+        # 不再自动进行窗口画像；必须先生成画像才能启动自动化
+        slot_id = str(browser_id)
+        existing_persona = await get_persona(task_id, slot_id)
+        if not existing_persona:
+            results.append({"browser_id": browser_id, "ok": False, "reason": "请先为该窗口生成画像"})
+            continue
+
         try:
-            from playwright.async_api import async_playwright
-            async with async_playwright() as p:
-                browser = await p.chromium.connect_over_cdp(ws_endpoint)
-                context = browser.contexts[0]
-                if not context.pages:
-                    results.append({"browser_id": browser_id, "ok": False, "reason": "无页面"})
-                    continue
 
-                page = context.pages[-1]
-                slot_id = str(uuid.uuid4())[:8]
+            start_result = await wm.start_engine(
+                task_id=task_id,
+                browser_id=browser_id,
+                page=None,
+                ws_endpoint=ws_endpoint,
+                slot_id=slot_id,
+                automation_enabled=bool(automation_enabled),
+                config={"enable_vision_cache": True},
+            )
 
-                await wm.start_engine(
-                    task_id=task_id,
-                    browser_id=browser_id,
-                    page=page,
-                    ws_endpoint=ws_endpoint,
-                    slot_id=slot_id,
-                    automation_enabled=bool(automation_enabled),
-                    config={"enable_vision_cache": True},
-                    auto_stop_keywords=auto_stop_keywords,
-                )
+            if not start_result.get("ok"):
+                reason = start_result.get("reason", "未知错误")
+                logger.error(f"[Automation] 启动失败 browser={browser_id}: {reason}")
+                results.append({"browser_id": browser_id, "ok": False, "reason": reason})
+                continue
 
-                await db.execute(
-                    "UPDATE browsers SET automation_status=?, session_id=? WHERE id=?",
-                    ("running", slot_id, browser_id)
-                )
-                await db.commit()
+            await db.execute(
+                "UPDATE browsers SET automation_status=?, session_id=?, slot_id=? WHERE id=?",
+                ("running", slot_id, slot_id, browser_id)
+            )
+            await db.commit()
 
-                results.append({
-                    "browser_id": browser_id,
-                    "ok": True,
-                    "slot_id": slot_id,
-                    "session_id": slot_id,
-                })
+            results.append({
+                "browser_id": browser_id,
+                "ok": True,
+                "slot_id": slot_id,
+                "session_id": slot_id,
+            })
 
         except Exception as e:
             logger.error(f"[Automation] 启动失败 browser={browser_id}: {e}")
@@ -158,7 +158,9 @@ async def stop_automation(
 
     if browser_id:
         ok = await wm.stop_browser(browser_id)
-        return {"success": ok, "message": "已停止" if ok else "引擎不存在"}
+        if ok:
+            return {"success": True, "message": "已停止"}
+        return {"success": False, "message": "引擎未在 10s 内停止，请稍后重试"}
 
     if task_id:
         result = await wm.stop_task(task_id)
@@ -263,3 +265,78 @@ async def get_session_steps(
         })
 
     return {"success": True, "data": {"steps": steps}}
+
+
+@router.get("/sessions/browser/{browser_id}/steps")
+async def get_browser_session_steps(
+    browser_id: int,
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """获取指定浏览器当前会话的所有步骤（窗口自动化日志）
+
+    browsers.session_id 存储的是 slot_id，需要通过 slot_id
+    关联到 automation_sessions.session_id 再查询 steps。
+    """
+    async with db.execute(
+        "SELECT session_id FROM browsers WHERE id = ?",
+        (browser_id,),
+    ) as cursor:
+        row = await cursor.fetchone()
+        if not row or not row[0]:
+            return {"success": True, "data": {"steps": []}}
+        slot_id = row[0]
+
+    async with db.execute(
+        "SELECT session_id FROM automation_sessions WHERE slot_id = ? ORDER BY started_at DESC LIMIT 1",
+        (slot_id,),
+    ) as cursor:
+        row = await cursor.fetchone()
+        if not row or not row[0]:
+            return {"success": True, "data": {"steps": []}}
+        session_id = row[0]
+
+    async with db.execute(
+        """SELECT id, session_id, step_index, state, image_path,
+                  llm_json, actions_json, result_json, created_at
+           FROM automation_steps
+           WHERE session_id = ?
+           ORDER BY step_index ASC""",
+        (session_id,),
+    ) as cursor:
+        rows = await cursor.fetchall()
+
+    steps = []
+    for row in rows:
+        steps.append({
+            "id": row[0],
+            "session_id": row[1],
+            "step_index": row[2],
+            "state": row[3],
+            "image_path": row[4],
+            "llm_json": row[5],
+            "actions_json": row[6],
+            "result_json": row[7],
+            "created_at": row[8],
+        })
+
+    return {"success": True, "data": {"steps": steps}}
+
+
+@router.get("/sessions/browser/{browser_id}/answers")
+async def get_browser_session_answers(
+    browser_id: int,
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """获取指定浏览器在自动化过程中填写过的历史答案"""
+    async with db.execute(
+        "SELECT task_id, session_id FROM browsers WHERE id = ?",
+        (browser_id,),
+    ) as cursor:
+        row = await cursor.fetchone()
+        if not row or not row[0]:
+            raise HTTPException(status_code=404, detail="浏览器记录不存在")
+        task_id, slot_id = row[0], row[1] or str(browser_id)
+
+    answers = await get_history_answers(task_id, slot_id)
+    return {"success": True, "data": {"answers": answers}}
+

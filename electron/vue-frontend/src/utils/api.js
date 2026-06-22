@@ -92,29 +92,6 @@ export async function stopAutomation(taskId, browserId) {
   return request('POST', '/automation/stop', body)
 }
 
-export async function getAutomationStatus(taskId, browserId) {
-  const params = new URLSearchParams()
-  if (taskId) params.append('task_id', taskId)
-  if (browserId) params.append('browser_id', browserId)
-  return request('GET', `/automation/status?${params.toString()}`, null)
-}
-
-export async function setBrowserAutomationEnabled(browserIds, enabled) {
-  return request('PATCH', `/browsers/batch-automation-enabled`, {
-    browser_ids: browserIds,
-    enabled,
-  })
-}
-
-export async function analyzeVision(taskId, browserId, options = {}) {
-  return request('POST', '/vision/analyze', {
-    task_id: taskId,
-    browser_id: browserId,
-    skip_automation: options.skipAutomation || false,
-    task_context: options.taskContext || null,
-  })
-}
-
 export async function humanCallback(taskId, interventionId, action) {
   return request('POST', '/human/callback', {
     task_id: taskId,
@@ -137,6 +114,18 @@ export async function generatePersona(taskId, slotId, requirements) {
 
 export async function getPersona(taskId, slotId) {
   return request('GET', `/personas?task_id=${taskId}&slot_id=${slotId}`, null)
+}
+
+export async function generateWindowPersona(taskId, browserId, requirements) {
+  return request('POST', '/personas/generate-for-window', {
+    task_id: taskId,
+    browser_id: browserId,
+    requirements,
+  })
+}
+
+export async function getBrowserHistoryAnswers(browserId) {
+  return request('GET', `/automation/sessions/browser/${browserId}/answers`, null)
 }
 
 // ========== Task API ==========
@@ -225,24 +214,6 @@ export async function getLogs(params = {}) {
 }
 
 // ========== Utilities ==========
-
-export function getStatusText(status) {
-  const map = {
-    pending: '待执行', running: '运行中', completed: '已完成',
-    failed: '失败', cancelled: '已取消', idle: '空闲',
-    paused: '已暂停', waiting_human: '人工介入', waiting: '等待中',
-  }
-  return map[status] || status || status
-}
-
-export function getStatusType(status) {
-  const map = {
-    pending: 'info', running: 'success', completed: 'success',
-    failed: 'danger', cancelled: 'warning', idle: 'info',
-    paused: 'warning', waiting_human: 'danger', waiting: 'info',
-  }
-  return map[status] || 'info'
-}
 
 export function getAutomationStatusText(status) {
   const map = {

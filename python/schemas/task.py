@@ -19,9 +19,7 @@ class TaskCreate(BaseModel):
     country: str = Field(default="US", description="国家代码")
     proxy_id: Optional[int] = Field(default=None, description="关联的代理ID")
     os_type: str = Field(default="", description="OS type: Windows/Mac OS X/Android/iOS/Linux")
-    task_prompt: str = Field(default="", description="任务 Prompt（画像要求和答题策略）")
     enable_vision_cache: int = Field(default=1, description="是否启用 VLM 缓存（1=启用，0=禁用）")
-    auto_stop_keywords: str = Field(default="", description="自动停止关键词（用|分隔）")
 
     @field_validator('url')
     @classmethod
@@ -36,10 +34,7 @@ class TaskUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     url: Optional[str] = None
     proxy_id: Optional[int] = Field(default=None)  # None=不修改
-    status: Optional[str] = None
     os_type: Optional[str] = Field(default=None)
-    task_prompt: Optional[str] = Field(default=None)
-    auto_stop_keywords: Optional[str] = Field(default=None)
 
 
 class TaskStartRequest(BaseModel):
@@ -66,7 +61,6 @@ class TaskResponse(BaseModel):
     name: str
     url: Optional[str] = None
     proxy_url: Optional[str] = None
-    status: str
     error_message: Optional[str] = None
     created_at: datetime
     updated_at: datetime
@@ -98,13 +92,14 @@ class AutomationConfigBase(BaseModel):
     page_stable_max_wait: int = Field(default=15, ge=5, le=60)
     page_stable_duration: int = Field(default=1, ge=1, le=5)
     captcha_threshold: float = Field(default=3.0, ge=1.0, le=10.0)
-    intervention_timeout: int = Field(default=600, ge=60, le=3600)
-    auto_resume_on_timeout: int = Field(default=0, ge=0, le=1)
     save_original_screenshot: int = Field(default=0, ge=0, le=1)
     enable_click_execution: int = Field(default=1, ge=0, le=1)
     screenshot_quality: int = Field(default=70, ge=10, le=100)
-    auto_restart_keywords: str = Field(default="", description="自动重启关键词（用|分隔）")
+    auto_restart_keywords: str = Field(default="", description="自动重启关键词（每行一个）")
     max_restart_count: int = Field(default=5, ge=1, le=20)
+    task_prompt: str = Field(default="", description="任务 Prompt（画像要求和答题策略）")
+    persona_prompt: str = Field(default="", description="画像 Prompt（约束窗口画像的生成范围和规则）")
+    auto_stop_keywords: str = Field(default="", description="自动停止关键词（每行一个）")
 
 
 class AutomationConfigUpdate(BaseModel):
@@ -121,13 +116,14 @@ class AutomationConfigUpdate(BaseModel):
     page_stable_max_wait: Optional[int] = Field(default=None, ge=5, le=60)
     page_stable_duration: Optional[int] = Field(default=None, ge=1, le=5)
     captcha_threshold: Optional[float] = Field(default=None, ge=1.0, le=10.0)
-    intervention_timeout: Optional[int] = Field(default=None, ge=60, le=3600)
-    auto_resume_on_timeout: Optional[int] = Field(default=None, ge=0, le=1)
     save_original_screenshot: Optional[int] = Field(default=None, ge=0, le=1)
     enable_click_execution: Optional[int] = Field(default=None, ge=0, le=1)
     screenshot_quality: Optional[int] = Field(default=None, ge=10, le=100)
     auto_restart_keywords: Optional[str] = Field(default=None)
     max_restart_count: Optional[int] = Field(default=None, ge=1, le=20)
+    task_prompt: Optional[str] = Field(default=None)
+    persona_prompt: Optional[str] = Field(default=None)
+    auto_stop_keywords: Optional[str] = Field(default=None)
 
 
 class AutomationConfigResponse(AutomationConfigBase):

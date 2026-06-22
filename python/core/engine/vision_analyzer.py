@@ -7,11 +7,13 @@
 - 支持 MD5 缓存，避免重复调用
 - 返回控件列表 + 归一化坐标 [0,1000]
 """
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from core.engine.prompt_manager import render_prompt
 from core.vlm.client import VLMClient
 
 # 全局内存缓存
@@ -60,7 +62,10 @@ class VisionAnalyzer:
                 page, task_id=task_id, profile_id=profile_id,
             )
             if not screenshot_result.get("ok"):
-                return {"error": screenshot_result.get("error", "截图失败"), "controls": []}
+                error = screenshot_result.get("error", "截图失败")
+                if error.startswith("CONNECTION_LOST:"):
+                    return {"error": error, "controls": [], "connection_lost": True}
+                return {"error": error, "controls": []}
 
         img_b64 = screenshot_result["img_b64"]
         md5 = screenshot_result["screenshot_md5"]

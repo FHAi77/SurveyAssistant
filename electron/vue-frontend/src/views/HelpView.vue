@@ -319,12 +319,12 @@ onUnmounted(() => {
 .page-title {
   font-size: 24px;
   font-weight: 600;
-  color: #1f1f1f;
+  color: var(--el-text-color-primary);
   margin-bottom: 8px;
 }
 
 .page-subtitle {
-  color: #666;
+  color: var(--el-text-color-regular);
   line-height: 1.6;
 }
 
@@ -334,8 +334,8 @@ onUnmounted(() => {
   top: 100px;
   right: 40px;
   width: 200px;
-  background: #fff;
-  border: 1px solid #ebeef5;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
   border-radius: 8px;
   padding: 16px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
@@ -345,10 +345,10 @@ onUnmounted(() => {
 .toc-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: var(--el-text-color-primary);
   margin-bottom: 12px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid var(--el-border-color-light);
 }
 
 .toc-list {
@@ -364,7 +364,7 @@ onUnmounted(() => {
 .toc-list a {
   display: block;
   font-size: 13px;
-  color: #606266;
+  color: var(--el-text-color-regular);
   text-decoration: none;
   padding: 4px 8px;
   border-radius: 4px;
@@ -373,13 +373,13 @@ onUnmounted(() => {
 }
 
 .toc-list a:hover {
-  color: #409eff;
-  background: #ecf5ff;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
 }
 
 .toc-list a.active {
-  color: #409eff;
-  background: #ecf5ff;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
   font-weight: 500;
 }
 
@@ -399,18 +399,18 @@ onUnmounted(() => {
 }
 
 .help-content::-webkit-scrollbar-thumb {
-  background: #dcdfe6;
+  background: var(--el-border-color);
   border-radius: 3px;
 }
 
 .help-content::-webkit-scrollbar-track {
-  background: #f5f7fa;
+  background: var(--el-fill-color-light);
 }
 
 .help-list {
   margin: 0;
   padding-left: 20px;
-  color: #444;
+  color: var(--el-text-color-primary);
 }
 
 .help-list li {
@@ -419,12 +419,12 @@ onUnmounted(() => {
 }
 
 .warning-list li {
-  color: #ad6800;
+  color: var(--el-color-warning);
 }
 
 /* 代理配置相关样式 */
 .proxy-intro {
-  color: #666;
+  color: var(--el-text-color-regular);
   margin-bottom: 16px;
   line-height: 1.6;
 }
@@ -432,15 +432,15 @@ onUnmounted(() => {
 .proxy-example {
   margin-top: 8px;
   font-size: 13px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
 }
 
 .code {
-  background: #f5f5f5;
+  background: var(--el-fill-color-light);
   padding: 2px 6px;
   border-radius: 3px;
   font-family: Consolas, Monaco, 'Courier New', monospace;
-  color: #d63223;
+  color: var(--el-color-danger);
 }
 
 :deep(.el-divider--horizontal) {
@@ -448,14 +448,14 @@ onUnmounted(() => {
 }
 
 .proxy-config h4 {
-  color: #303133;
+  color: var(--el-text-color-primary);
   margin: 16px 0 8px 0;
   font-size: 14px;
 }
 
 .config-steps {
   padding-left: 20px;
-  color: #606266;
+  color: var(--el-text-color-regular);
   line-height: 1.8;
 }
 
@@ -476,10 +476,10 @@ onUnmounted(() => {
 .config-note {
   margin-top: 12px;
   padding: 10px;
-  background: #fdf6ec;
+  background: var(--el-color-warning-light-9);
   border-radius: 4px;
   font-size: 13px;
-  color: #e6a23c;
+  color: var(--el-color-warning);
 }
 
 .code-block {

@@ -39,14 +39,43 @@ def _get_db_path() -> Path:
 
         return db_path
 
-    base_dir = Path.cwd()
-    db_path = base_dir / db_relative_path
+    # 开发模式：优先使用父目录中的数据库（如果有数据）
+    cwd = Path.cwd()
+    db_path = cwd / db_relative_path
+    parent_db_path = cwd.parent / db_relative_path
+
+    # 如果当前目录的数据库为空或不完整，尝试使用父目录的数据库
+    if not _db_has_data(db_path) and _db_has_data(parent_db_path):
+        return parent_db_path
+
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return db_path
 
 
+def _db_has_data(db_path: Path) -> bool:
+    """检查数据库文件是否有数据（至少有一个表）"""
+    if not db_path.exists():
+        return False
+    try:
+        import sqlite3
+        conn = sqlite3.connect(str(db_path))
+        cursor = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+        count = cursor.fetchone()[0]
+        conn.close()
+        return count > 0
+    except Exception:
+        return False
+
+
 # 数据库路径
 db_path = _get_db_path()
+
+
+def get_db_directory() -> Path:
+    """获取数据库文件所在目录（用于保存截图等本地资源）"""
+    return db_path.parent
 
 
 async def _configure_db(db):
@@ -147,7 +176,6 @@ async def create_tables():
                 country TEXT NOT NULL,
                 profile_id INTEGER,
                 proxy_id INTEGER,
-                status TEXT NOT NULL DEFAULT 'pending',
                 error_message TEXT,
                 os_type TEXT NOT NULL DEFAULT '',
                 task_prompt TEXT,

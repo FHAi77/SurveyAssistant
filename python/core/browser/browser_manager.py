@@ -1023,6 +1023,106 @@ class BrowserManager:
     async def get_active_config(self) -> Dict[str, Any]:
         return await get_active_browser_config()
 
+    async def get_running_ws_endpoint(
+        self, browser_id: int, profile_id: str, provider: str
+    ) -> Optional[str]:
+        """获取运行中窗口的最新 ws_endpoint。
+
+        CDP 连接断开时，通过浏览器 provider API 查询当前运行状态，
+        获取最新的 ws_endpoint 用于重连。
+
+        Args:
+            browser_id: 数据库中 browsers 表的 ID
+            profile_id: provider 返回的 profile ID / uuid
+            provider: 浏览器类型（adspower / octo_one_time）
+
+        Returns:
+            ws_endpoint 字符串，失败返回 None
+        """
+        if not profile_id:
+            logger.warning(f"[BrowserManager] get_running_ws_endpoint: profile_id 为空")
+            return None
+
+        try:
+            config = await get_active_browser_config()
+            conn_cfg = config.get("connection_config") or {}
+
+            if provider == "octo_one_time":
+                api_url = (conn_cfg or {}).get("api_url") or "http://localhost:58888"
+                http_timeout = int((conn_cfg or {}).get("launch_timeout", 60))
+                client = OctoClient(base_url=api_url, timeout=http_timeout)
+                try:
+                    raw = await client.active()
+                    await client.close()
+                    if raw.get("_http_code") == 200:
+                        profiles = raw.get("data") or []
+                        if isinstance(profiles, list):
+                            for p in profiles:
+                                if p.get("uuid") == profile_id:
+                                    ws = p.get("ws_endpoint", "")
+                                    if ws:
+                                        logger.info(
+                                            f"[BrowserManager] Octo 获取 ws_endpoint 成功 "
+                                            f"browser_id={browser_id} uuid={profile_id} ws={ws}"
+                                        )
+                                        return ws
+                    logger.warning(
+                        f"[BrowserManager] Octo 未找到运行中的 profile "
+                        f"browser_id={browser_id} uuid={profile_id}"
+                    )
+                    return None
+                except Exception as e:
+                    logger.warning(
+                        f"[BrowserManager] Octo 查询失败 "
+                        f"browser_id={browser_id} error={e}"
+                    )
+                    return None
+
+            elif provider == "adspower":
+                api_url = (conn_cfg or {}).get("api_url") or "http://localhost:50325"
+                api_key = (conn_cfg or {}).get("api_key") or ""
+                launch_timeout = int((conn_cfg or {}).get("launch_timeout") or 120)
+                adspower_manager.client.configure(
+                    api_url=api_url, api_key=api_key, timeout=launch_timeout
+                )
+
+                try:
+                    active_profiles = await adspower_manager.client.profile_active()
+                    for p in active_profiles:
+                        if p.get("profile_id") == profile_id:
+                            ws = p.get("ws_endpoint", "")
+                            if ws:
+                                logger.info(
+                                    f"[BrowserManager] AdsPower 获取 ws_endpoint 成功 "
+                                    f"browser_id={browser_id} profile_id={profile_id} ws={ws}"
+                                )
+                                return ws
+                    logger.warning(
+                        f"[BrowserManager] AdsPower 未找到运行中的 profile "
+                        f"browser_id={browser_id} profile_id={profile_id}"
+                    )
+                    return None
+                except Exception as e:
+                    logger.warning(
+                        f"[BrowserManager] AdsPower 查询失败 "
+                        f"browser_id={browser_id} error={e}"
+                    )
+                    return None
+
+            else:
+                logger.warning(
+                    f"[BrowserManager] 不支持的 provider {provider} "
+                    f"browser_id={browser_id}"
+                )
+                return None
+
+        except Exception as e:
+            logger.error(
+                f"[BrowserManager] get_running_ws_endpoint 异常 "
+                f"browser_id={browser_id} provider={provider} error={e}"
+            )
+            return None
+
     async def ensure_adspower_active(self) -> Dict[str, Any]:
         config = await self.get_active_config()
         provider = config.get("provider")

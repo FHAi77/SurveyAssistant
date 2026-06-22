@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from loguru import logger
 
 from core.config import settings
+from core.engine.prompt_manager import render_prompt
 _OPENAI_COMPAT_MODELS = frozenset({
     "qwen3.5-flash", "qwen3.5-plus", "qwen3.6-plus",
     "qwen3-max", "qwq-plus", "deepseek-v3.2", "deepseek-chat",
@@ -24,10 +25,10 @@ class AnswerGenerator:
 
     def __init__(self, model: Optional[str] = None, api_key: Optional[str] = None,
                  api_url: Optional[str] = None):
-        self.model = model or settings.llm.model or "deepseek-v3.2"
-        self.api_key = api_key or settings.llm.api_key
-        self.api_url = api_url or settings.llm.api_url
-        self.timeout = settings.llm.timeout
+        self.model = model or settings.vlm.model or "deepseek-v3.2"
+        self.api_key = api_key or settings.vlm.api_key
+        self.api_url = api_url or settings.vlm.api_url
+        self.timeout = settings.vlm.timeout
 
     async def generate_answers(
         self,

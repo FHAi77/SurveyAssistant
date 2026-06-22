@@ -65,9 +65,14 @@ class WindowManager:
         slot_id: str,
         automation_enabled: bool = True,
         config: Optional[Dict[str, Any]] = None,
-        auto_stop_keywords: str = "",
+        browser=None,
     ) -> Dict[str, Any]:
-        """启动自动化引擎。automation_enabled 强制从 DB 读取，覆盖调用方传入的值。"""
+        """启动自动化引擎。automation_enabled 强制从 DB 读取，覆盖调用方传入的值。
+
+        task_prompt / auto_stop_keywords 一律从 task_automation_configs 读取。
+        如果调用方未提供 page，则由引擎线程自行在其内部事件循环中创建 Playwright
+        CDP 连接，避免跨线程使用 Playwright 对象导致死锁。
+        """
         from core.database import db_path
 
         # 读取 per-window 开关 + 任务级自动化配置
@@ -89,9 +94,9 @@ class WindowManager:
                            random_delay_min, random_delay_max, click_retry_times,
                            page_load_timeout, next_button_timeout, element_stable_duration,
                            page_stable_max_wait, page_stable_duration, captcha_threshold,
-                           intervention_timeout, auto_resume_on_timeout,
                            save_original_screenshot, enable_click_execution, screenshot_quality,
-                           auto_restart_keywords, max_restart_count
+                           auto_restart_keywords, max_restart_count,
+                           task_prompt, persona_prompt, auto_stop_keywords
                    FROM task_automation_configs WHERE task_id = ?""",
                 (task_id,),
             ) as cursor:
@@ -100,33 +105,51 @@ class WindowManager:
         with self._lock_inner:
             if browser_id in self._engines:
                 logger.warning(f"[WindowManager] 引擎已存在 browser={browser_id}，先停止")
-                await self.stop_browser(browser_id)
+                if not await self.stop_browser(browser_id):
+                    return {
+                        "ok": False,
+                        "browser_id": browser_id,
+                        "reason": "旧引擎未在 10s 内停止，请稍后重试",
+                    }
+                # 保险：再次确认旧引擎已被移除
+                if browser_id in self._engines:
+                    return {
+                        "ok": False,
+                        "browser_id": browser_id,
+                        "reason": "旧引擎未能完全停止",
+                    }
 
             from core.engine.survey_engine import (
                 EngineConfig,
                 SurveyEngineThread,
             )
+            from core.engine.database_migration import keywords_to_regex
 
             # 基础配置
             cfg_kwargs = {
                 "enable_automation": automation_enabled,
                 "enable_vision_cache": config.get("enable_vision_cache", True) if config else True,
-                "auto_stop_keywords": auto_stop_keywords,
             }
 
+            task_prompt_val = ""
+            persona_prompt_val = ""
+            auto_stop_keywords_raw = ""
             if automation_config_row:
                 try:
                     (db_enable_automation, db_enable_vision_cache, db_max_retries,
                      db_random_delay_min, db_random_delay_max, db_click_retry_times,
                      db_page_load_timeout, db_next_button_timeout, db_element_stable_duration,
                      db_page_stable_max_wait, db_page_stable_duration, db_captcha_threshold,
-                     db_intervention_timeout, db_auto_resume_on_timeout,
                      db_save_original_screenshot, db_enable_click_execution, db_screenshot_quality,
-                     db_auto_restart_keywords, db_max_restart_count) = automation_config_row
+                     db_auto_restart_keywords, db_max_restart_count,
+                     db_task_prompt, db_persona_prompt, db_auto_stop_keywords) = automation_config_row
                 except ValueError:
                     logger.warning(f"[WindowManager] 自动化配置行解析失败 task={task_id}")
                     automation_ctrl_cfg = {}
                 else:
+                    task_prompt_val = db_task_prompt or ""
+                    persona_prompt_val = db_persona_prompt or ""
+                    auto_stop_keywords_raw = db_auto_stop_keywords or ""
                     cfg_kwargs.update({
                         "enable_automation": bool(db_enable_automation) and automation_enabled,
                         "enable_vision_cache": bool(db_enable_vision_cache),
@@ -138,10 +161,10 @@ class WindowManager:
                         "auto_restart_keywords": db_auto_restart_keywords or "",
                         "max_restart_count": db_max_restart_count,
                         "captcha_threshold": float(db_captcha_threshold) if db_captcha_threshold else 3.0,
-                        "intervention_timeout": int(db_intervention_timeout) if db_intervention_timeout else 600,
-                        "auto_resume_on_timeout": bool(db_auto_resume_on_timeout),
                         "page_stable_max_wait": int(db_page_stable_max_wait) if db_page_stable_max_wait else 15,
                         "page_stable_duration": int(db_page_stable_duration) if db_page_stable_duration else 1,
+                        "task_prompt": task_prompt_val,
+                        "persona_prompt": persona_prompt_val,
                     })
 
                     automation_ctrl_cfg = {
@@ -155,6 +178,9 @@ class WindowManager:
 
             cfg = EngineConfig(**cfg_kwargs)
 
+            # 把换行/竖线分隔的关键词归一化为正则字符串
+            auto_stop_keywords_regex = keywords_to_regex(auto_stop_keywords_raw)
+
             thread = SurveyEngineThread(
                 task_id=task_id,
                 browser_id=browser_id,
@@ -162,12 +188,12 @@ class WindowManager:
                 ws_endpoint=ws_endpoint,
                 slot_id=slot_id,
                 config=cfg,
-                auto_stop_keywords=auto_stop_keywords,
+                auto_stop_keywords=auto_stop_keywords_regex,
                 automation_ctrl_cfg=automation_ctrl_cfg,
             )
 
-            thread.start()
-
+            # 先将引擎注册到 _engines，再启动线程，避免线程内部调用 WindowManager
+            # 时找不到自身记录；若 start() 失败再清理。
             self._engines[browser_id] = {
                 "task_id": task_id,
                 "browser_id": browser_id,
@@ -177,34 +203,161 @@ class WindowManager:
                 "status": "running",
             }
 
+            # 如果调用方传入了 browser 对象，仍由 WindowManager 统一管理生命周期
+            if browser:
+                self._playwright_browsers[browser_id] = browser
+
+            try:
+                thread.start()
+            except Exception as e:
+                logger.error(f"[WindowManager] 启动引擎线程失败 browser={browser_id}: {e}")
+                self._engines.pop(browser_id, None)
+                self._playwright_browsers.pop(browser_id, None)
+                return {"ok": False, "browser_id": browser_id, "reason": f"启动线程失败: {e}"}
+
             logger.info(f"[WindowManager] 引擎已启动 task={task_id} browser={browser_id} slot={slot_id}")
             return {"ok": True, "browser_id": browser_id, "slot_id": slot_id}
 
     async def stop_browser(self, browser_id: int) -> bool:
-        """停止单个窗口"""
+        """停止单个窗口
+
+        如果引擎已不在 _engines 中（例如后端重启、线程已自然退出或之前停止超时），
+        仍然将 DB 状态重置为 idle，避免前端出现“停止自动化”按钮但无法停止的僵尸状态。
+        """
         with self._lock_inner:
             if browser_id not in self._engines:
-                logger.warning(f"[WindowManager] 引擎不存在 browser={browser_id}")
-                return False
+                logger.warning(
+                    f"[WindowManager] 引擎不存在 browser={browser_id}，视为已停止，重置 DB 状态"
+                )
+                info = None
+            else:
+                info = self._engines[browser_id]
 
-            info = self._engines[browser_id]
+        if info is None:
+            _update_browser_db_status(browser_id, "idle", "")
+            return True
+
+        with self._lock_inner:
             thread = info["thread"]
             info["status"] = "stopping"
 
         try:
             thread.stop()
             thread.join(timeout=10)
+            if thread.is_alive():
+                logger.error(
+                    f"[WindowManager] 引擎未在 10s 内停止 browser={browser_id}，保留追踪记录"
+                )
+                return False
         except Exception as e:
             logger.error(f"[WindowManager] 停止引擎失败 browser={browser_id}: {e}")
             return False
 
         with self._lock_inner:
+            pw_browser = self._playwright_browsers.pop(browser_id, None)
             self._engines.pop(browser_id, None)
-            self._playwright_browsers.pop(browser_id, None)
+
+        if pw_browser:
+            try:
+                await pw_browser.close()
+            except Exception as e:
+                logger.warning(f"[WindowManager] 关闭 Playwright browser 失败 browser={browser_id}: {e}")
 
         _update_browser_db_status(browser_id, "idle", "")
         logger.info(f"[WindowManager] 引擎已停止 browser={browser_id}")
         return True
+
+    async def reconnect_cdp(
+        self,
+        browser_id: int,
+    ) -> Optional[str]:
+        """CDP 连接断开时查询最新的 ws_endpoint。
+
+        实际的 Playwright 连接重建由引擎线程自己完成，以保证 Playwright 对象在创建它
+        的事件循环中使用，避免跨线程使用导致死锁。
+
+        Returns:
+            新的 ws_endpoint 字符串，失败返回 None
+        """
+        import asyncio as _asyncio
+
+        logger.warning(f"[WindowManager] reconnect_cdp: 开始查询 ws_endpoint browser={browser_id}")
+
+        with self._lock_inner:
+            if browser_id not in self._engines:
+                logger.warning(f"[WindowManager] reconnect_cdp: 引擎不存在 browser={browser_id}")
+                return None
+
+            info = self._engines[browser_id]
+            old_ws = info.get("ws_endpoint", "")
+
+        profile_id = ""
+        provider = "adspower"
+        try:
+            conn = await asyncio.wait_for(
+                aiosqlite.connect(_resolve_db_path()), timeout=5.0
+            )
+            try:
+                async with conn.execute(
+                    "SELECT profile_uuid, provider FROM browsers WHERE id = ?",
+                    (browser_id,),
+                ) as cursor:
+                    row = await cursor.fetchone()
+                    if not row:
+                        logger.warning(f"[WindowManager] reconnect_cdp: 未找到浏览器记录 browser={browser_id}")
+                        return None
+                    profile_id = row[0]
+                    provider = row[1] or "adspower"
+            finally:
+                await conn.close()
+        except _asyncio.TimeoutError:
+            logger.warning(f"[WindowManager] reconnect_cdp: 数据库连接超时 browser={browser_id}")
+            return None
+        except Exception as e:
+            logger.warning(f"[WindowManager] reconnect_cdp: 数据库连接失败 browser={browser_id}: {e}")
+            return None
+
+        logger.info(f"[WindowManager] reconnect_cdp: 准备查询 ws_endpoint browser={browser_id} profile={profile_id} provider={provider} old_ws={old_ws}")
+
+        # 获取新的 ws_endpoint（带超时）
+        new_ws_endpoint = None
+        try:
+            from core.browser.browser_manager import BrowserManager
+
+            browser_manager = BrowserManager()
+
+            # 使用 asyncio.wait_for 为 API 查询设置超时
+            new_ws_endpoint = await asyncio.wait_for(
+                browser_manager.get_running_ws_endpoint(
+                    browser_id=browser_id,
+                    profile_id=profile_id,
+                    provider=provider,
+                ),
+                timeout=15.0,
+            )
+        except _asyncio.TimeoutError:
+            logger.warning(f"[WindowManager] reconnect_cdp: 查询 ws_endpoint 超时（15s）browser={browser_id}")
+            return None
+        except Exception as e:
+            logger.warning(f"[WindowManager] reconnect_cdp: 查询 ws_endpoint 异常 browser={browser_id}: {e}")
+            return None
+
+        if not new_ws_endpoint:
+            logger.warning(f"[WindowManager] reconnect_cdp: 无法获取新的 ws_endpoint browser={browser_id}")
+            return None
+
+        if new_ws_endpoint == old_ws:
+            logger.warning(f"[WindowManager] reconnect_cdp: ws_endpoint 未变化，可能是临时抖动，等待后重试 browser={browser_id}")
+            await asyncio.sleep(2)
+
+        logger.info(f"[WindowManager] reconnect_cdp: 获取到新 ws_endpoint browser={browser_id} ws={new_ws_endpoint}")
+
+        # 更新引擎信息中的 ws_endpoint，由引擎线程完成实际重连
+        with self._lock_inner:
+            if browser_id in self._engines:
+                self._engines[browser_id]["ws_endpoint"] = new_ws_endpoint
+
+        return new_ws_endpoint
 
     async def stop_task(self, task_id: int) -> Dict[str, int]:
         """停止任务的所有窗口"""

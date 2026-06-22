@@ -24,11 +24,6 @@
       <el-card>
         <el-table :data="tasks" v-loading="loading" stripe>
           <el-table-column prop="name" label="任务名称" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="status" label="状态" width="100">
-            <template #default="{ row }">
-              <el-tag :type="getStatusType(row.status)">{{ getStatusText(row.status) }}</el-tag>
-            </template>
-          </el-table-column>
           <el-table-column prop="proxy_name" label="代理" min-width="100">
             <template #default="{ row }">{{ row.proxy_name || '-' }}</template>
           </el-table-column>
@@ -38,12 +33,9 @@
           <el-table-column prop="created_at" label="创建时间" width="180">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="380" fixed="right">
+          <el-table-column label="操作" width="260" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" @click="goDetail(row)">详情</el-button>
-              <el-button size="small" type="primary" @click="handleStart(row)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">启动</el-button>
-              <el-button v-if="row.running_windows > 0" size="small" type="danger" @click="handleStop(row)">停止</el-button>
-              <el-button size="small" @click="openAutomationConfig(row)">自动化配置</el-button>
+              <el-button size="small" @click="goDetail(row)">任务控制台</el-button>
               <el-button size="small" @click="handleEdit(row)">修改</el-button>
               <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
             </template>
@@ -63,23 +55,6 @@
         </el-button>
         <span class="detail-title">{{ currentTask.name }}</span>
         <div class="detail-actions">
-          <el-button type="primary" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">启动</el-button>
-          <el-button
-            v-if="currentTask.running_windows > 0"
-            type="warning"
-            :loading="closingAll"
-            @click="handleCloseAll"
-          >
-            关闭所有窗口
-          </el-button>
-          <el-button
-            v-if="currentTask.status === 'running'"
-            type="warning"
-            :loading="stopping"
-            @click="handleStopTask"
-          >
-            停止任务
-          </el-button>
           <el-button @click="openAutomationConfig(currentTask)">自动化配置</el-button>
           <el-button @click="handleEdit(currentTask)">修改</el-button>
           <el-button type="danger" @click="handleDelete(currentTask)">删除</el-button>
@@ -90,22 +65,15 @@
       <el-card class="info-card">
         <el-descriptions :column="3" border>
           <el-descriptions-item label="任务名称">{{ currentTask.name }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="getStatusType(currentTask.status)">{{ getStatusText(currentTask.status) }}</el-tag>
-          </el-descriptions-item>
           <el-descriptions-item label="运行中窗口">{{ currentTask.running_windows || 0 }} / {{ currentTask.total_windows || 0 }}</el-descriptions-item>
+          <el-descriptions-item label="代理配置">{{ currentTask.proxy_name || '不使用代理' }}</el-descriptions-item>
           <el-descriptions-item label="问卷链接" :span="3">
             <div class="url-link-wrapper">
               <el-link :href="currentTask.url" target="_blank" type="primary">{{ currentTask.url }}</el-link>
             </div>
           </el-descriptions-item>
-          <el-descriptions-item label="代理配置" :span="2">{{ currentTask.proxy_name || '不使用代理' }}</el-descriptions-item>
           <el-descriptions-item label="OS 类型">{{ currentTask.os_type || '默认（Windows）' }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatDateTime(currentTask.created_at) }}</el-descriptions-item>
-          <el-descriptions-item label="任务 Prompt" :span="3">
-            <span class="task-prompt-text">{{ currentTask.task_prompt || '（未设置）' }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="自停关键词">{{ currentTask.auto_stop_keywords || '（未设置）' }}</el-descriptions-item>
         </el-descriptions>
       </el-card>
 
@@ -115,14 +83,17 @@
           <div class="card-header">
             <span>浏览器窗口</span>
             <div>
-              <el-button size="small" @click="refreshBrowsers" :loading="loadingBrowsers">
-                <el-icon><Refresh /></el-icon>刷新
+              <el-button size="small" type="primary" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">
+                打开窗口
               </el-button>
-              <el-button size="small" @click="handleBatchEnableAutomation(true)" :disabled="!selectedBrowsers.length">
-                全部启用自动
-              </el-button>
-              <el-button size="small" @click="handleBatchEnableAutomation(false)" :disabled="!selectedBrowsers.length">
-                全部禁用自动
+              <el-button
+                size="small"
+                type="warning"
+                :loading="closingAll"
+                :disabled="(currentTask.running_windows || 0) === 0"
+                @click="handleCloseAll"
+              >
+                关闭所有窗口
               </el-button>
               <el-button size="small" type="danger" plain :loading="deletingAll" @click="handleDeleteAllBrowsers">
                 删除所有记录
@@ -131,58 +102,43 @@
           </div>
         </template>
 
-        <el-table :data="currentTask.browsers || []" v-loading="loadingBrowsers" stripe row-key="id" @selection-change="onBrowserSelectionChange">
-          <el-table-column type="selection" width="45" />
-          <el-table-column prop="id" label="ID" width="80" />
-          <el-table-column prop="adspower_profile_id" label="Profile ID" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="status" label="窗口状态" width="100">
+        <el-table :data="currentTask.browsers || []" v-loading="loadingBrowsers" stripe row-key="id" style="width: 100%">
+          <el-table-column prop="id" label="ID" min-width="80" />
+          <el-table-column prop="status" label="窗口状态" min-width="100">
             <template #default="{ row }">
               <el-tag :type="row.status === 'running' ? 'success' : 'info'" size="small">
                 {{ row.status }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="automation_status" label="自动化" width="110">
+          <el-table-column prop="automation_status" label="自动化" min-width="110">
             <template #default="{ row }">
               <el-tag :type="getAutomationStatusType(row.automation_status)" size="small">
                 {{ getAutomationStatusText(row.automation_status || 'idle') }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="自动开关" width="90" align="center">
-            <template #header>
-              <span>自动开关</span>
-            </template>
-            <template #default="{ row }">
-              <el-switch
-                :model-value="row.automation_enabled !== 0"
-                size="small"
-                :disabled="row.automation_status === 'running' || row.automation_status === 'paused'"
-                @change="(val) => handleToggleAutomation(row, val)"
-              />
-            </template>
-          </el-table-column>
-          <el-table-column prop="current_state" label="当前状态" width="120">
+          <el-table-column prop="current_state" label="当前状态" min-width="120">
             <template #default="{ row }">
               <span class="state-text">{{ row.current_state || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="human_intervention_count" label="人工介入" width="90">
+          <el-table-column prop="human_intervention_count" label="人工介入" min-width="90">
             <template #default="{ row }">
               <span>{{ row.human_intervention_count || 0 }}次</span>
             </template>
           </el-table-column>
-          <el-table-column prop="started_at" label="启动时间" width="180">
+          <el-table-column prop="started_at" label="启动时间" min-width="180">
             <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
           </el-table-column>
-          <el-table-column prop="closed_at" label="关闭时间" width="180">
+          <el-table-column prop="closed_at" label="关闭时间" min-width="180">
             <template #default="{ row }">{{ row.closed_at ? formatDateTime(row.closed_at) : '-' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="330" fixed="right">
+          <el-table-column label="操作" width="360" fixed="right">
             <template #default="{ row }">
               <template v-if="row.status === 'running'">
-                <el-button size="small" @click="handleVisionAnalyze(row)">分析</el-button>
-                <el-button size="small" @click="viewAutomationLog(row)">日志</el-button>
+                <el-button size="small" @click="handleHistoryAnswers(row)">历史答案</el-button>
+                <el-button size="small" @click="openPersonaDialog(row)">画像</el-button>
                 <el-button
                   v-if="row.automation_status === 'idle' || !row.automation_status"
                   size="small"
@@ -210,7 +166,8 @@
                 <el-button size="small" type="danger" @click="handleCloseBrowser(row.id)">关闭</el-button>
               </template>
               <template v-else>
-                <el-button size="small" @click="viewAutomationLog(row)">日志</el-button>
+                <el-button size="small" @click="handleHistoryAnswers(row)">历史答案</el-button>
+                <el-button size="small" @click="openPersonaDialog(row)">画像</el-button>
                 <el-button size="small" type="danger" plain @click="handleDeleteBrowser(row.id)">删除</el-button>
               </template>
             </template>
@@ -250,22 +207,6 @@
             <el-option v-for="opt in osOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
-        </el-form-item>
-        <el-form-item label="任务 Prompt">
-          <el-input
-            v-model="createForm.task_prompt"
-            type="textarea"
-            :rows="3"
-            placeholder="画像要求/答题策略，例如：30岁左右，中等收入群体，不要选择其他选项"
-          />
-          <div class="form-hint">描述被访用户画像和答题约束，作为 LLM 生成答案的上下文</div>
-        </el-form-item>
-        <el-form-item label="自停关键词">
-          <el-input
-            v-model="createForm.auto_stop_keywords"
-            placeholder="感谢|完成|已提交（用|分隔）"
-          />
-          <div class="form-hint">检测到这些关键词时自动停止自动化答题</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -332,17 +273,6 @@
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
         </el-form-item>
-        <el-form-item label="任务 Prompt">
-          <el-input
-            v-model="editForm.task_prompt"
-            type="textarea"
-            :rows="3"
-            placeholder="画像要求/答题策略"
-          />
-        </el-form-item>
-        <el-form-item label="自停关键词">
-          <el-input v-model="editForm.auto_stop_keywords" placeholder="感谢|完成|已提交" />
-        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showEditDialog = false">取消</el-button>
@@ -367,75 +297,52 @@
       @abort="onHumanAbort"
     />
 
-    <!-- ========== 自动化日志抽屉 ========== -->
-    <el-drawer v-model="showLogDrawer" title="窗口自动化日志" size="70%" direction="rtl">
-      <div v-if="currentBrowserLog" class="log-summary">
-        <el-descriptions :column="3" border size="small">
-          <el-descriptions-item label="窗口 ID">{{ currentBrowserLog.id }}</el-descriptions-item>
-          <el-descriptions-item label="Profile ID">{{ currentBrowserLog.adspower_profile_id || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="getAutomationStatusType(currentBrowserLog.automation_status || 'idle')" size="small">
-              {{ getAutomationStatusText(currentBrowserLog.automation_status || 'idle') }}
-            </el-tag>
-          </el-descriptions-item>
+    <!-- ========== 历史答案抽屉 ========== -->
+    <el-drawer v-model="showHistoryDrawer" title="窗口历史答案" size="50%" direction="rtl">
+      <div v-if="currentHistoryBrowser" class="history-summary">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="窗口 ID">{{ currentHistoryBrowser.id }}</el-descriptions-item>
+          <el-descriptions-item label="Profile ID">{{ currentHistoryBrowser.adspower_profile_id || '-' }}</el-descriptions-item>
         </el-descriptions>
       </div>
 
-      <el-timeline v-if="logSteps.length > 0" class="steps-timeline">
-        <el-timeline-item
-          v-for="(step, i) in logSteps"
-          :key="i"
-          :type="stepIconType(step.state)"
-          :hollow="step.state === 'waiting'"
-        >
-          <div class="step-item">
-            <div class="step-header">
-              <span class="step-index">#{{ step.step_index }}</span>
-              <el-tag size="small" :type="stepStateType(step.state)">{{ step.state }}</el-tag>
-              <span class="step-time">{{ formatDateTime(step.created_at) }}</span>
-            </div>
-
-            <div v-if="step.image_path" class="step-screenshot">
-              <el-image
-                v-if="isSafeImageUrl(step.image_path)"
-                :src="step.image_path"
-                fit="contain"
-                :preview-src-list="[step.image_path]"
-                class="step-image"
-                @error="() => {}"
-              />
-            </div>
-
-            <div v-if="step.llm_json" class="step-detail">
-              <p class="step-detail-label">LLM 输出：</p>
-              <pre class="step-json">{{ formatJson(step.llm_json) }}</pre>
-            </div>
-
-            <div v-if="step.actions_json" class="step-detail">
-              <p class="step-detail-label">执行动作：</p>
-              <pre class="step-json">{{ formatJson(step.actions_json) }}</pre>
-            </div>
-
-            <div v-if="step.result_json" class="step-detail">
-              <p class="step-detail-label">执行结果：</p>
-              <pre class="step-json">{{ formatJson(step.result_json) }}</pre>
-            </div>
-          </div>
-        </el-timeline-item>
-      </el-timeline>
-      <el-empty v-else description="暂无自动化日志记录" />
+      <el-table v-if="historyAnswers.length > 0" :data="historyAnswers" stripe style="margin-top: 16px">
+        <el-table-column prop="question_text" label="题目" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="answer_text" label="填写答案" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="question_key" label="题目标识" width="120" show-overflow-tooltip />
+      </el-table>
+      <el-empty v-else description="暂无历史答案记录" style="margin-top: 24px;" />
     </el-drawer>
+
+    <!-- ========== 窗口样本画像对话框 ========== -->
+    <el-dialog v-model="showPersonaDialog" title="窗口样本画像" width="560px">
+      <el-input
+        v-model="personaRequirements"
+        type="textarea"
+        :rows="4"
+        placeholder="输入画像要求，留空则使用任务级画像要求（窗口要求权重大于任务要求）"
+      />
+      <div v-if="personaResult" class="persona-result">
+        <div class="persona-result-title">当前画像</div>
+        <el-table :data="personaTableData" stripe style="width: 100%" size="small">
+          <el-table-column prop="field" label="字段" min-width="120" show-overflow-tooltip />
+          <el-table-column prop="value" label="内容" min-width="200" show-overflow-tooltip />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="showPersonaDialog = false">关闭</el-button>
+        <el-button type="primary" @click="submitGeneratePersona" :loading="personaGenerating">生成</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, ArrowLeft, Refresh } from '@element-plus/icons-vue'
+import { Plus, ArrowLeft } from '@element-plus/icons-vue'
 import {
   api,
-  getStatusText,
-  getStatusType,
   formatDateTime,
   getAutomationStatusText,
   getAutomationStatusType,
@@ -443,10 +350,11 @@ import {
   pauseAutomation,
   resumeAutomation,
   stopAutomation,
-  getAutomationStatus,
-  analyzeVision,
   humanCallback,
-  setBrowserAutomationEnabled,
+  getPendingInterventions,
+  generateWindowPersona,
+  getBrowserHistoryAnswers,
+  getPersona,
 } from '../utils/api.js'
 import HumanIntervention from './HumanIntervention.vue'
 import AutomationConfigDialog from '../components/AutomationConfigDialog.vue'
@@ -459,10 +367,16 @@ const loading = ref(false)
 const submitting = ref(false)
 const closingAll = ref(false)
 
-// 日志相关变量
-const showLogDrawer = ref(false)
-const currentBrowserLog = ref(null)
-const logSteps = ref([])
+// 历史答案/画像相关变量
+const showHistoryDrawer = ref(false)
+const currentHistoryBrowser = ref(null)
+const historyAnswers = ref([])
+
+const showPersonaDialog = ref(false)
+const currentPersonaBrowser = ref(null)
+const personaRequirements = ref('')
+const personaResult = ref(null)
+const personaGenerating = ref(false)
 
 const currentTask = ref(null)
 const isDetailPage = ref(false)
@@ -473,6 +387,16 @@ const activeBrowserLabel = computed(() => {
   return 'AdsPower'
 })
 const isOctoMode = computed(() => activeBrowser.value?.provider === 'octo_one_time')
+
+const personaTableData = computed(() => {
+  if (!personaResult.value || typeof personaResult.value !== 'object') return []
+  return Object.entries(personaResult.value)
+    .filter(([key]) => key !== 'raw_text')
+    .map(([key, value]) => ({
+      field: key,
+      value: typeof value === 'object' ? JSON.stringify(value) : String(value),
+    }))
+})
 
 const octoSupportedOs = [
   { label: 'Windows', value: 'Windows' },
@@ -501,11 +425,9 @@ const automationConfigTaskName = ref('')
 const createFormRef = ref(null)
 const editFormRef = ref(null)
 
-const createForm = ref({ name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '' })
+const createForm = ref({ name: '', url: '', proxy_id: null, os_type: '' })
 const startForm = ref({ count: 1, os_type: '' })
-const editForm = ref({ id: null, name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '' })
-
-const selectedBrowsers = ref([])
+const editForm = ref({ id: null, name: '', url: '', proxy_id: null, os_type: '' })
 
 const formRules = {
   name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
@@ -564,7 +486,7 @@ const openCreateDialog = async () => {
     await loadActiveBrowser()
   }
   await loadProxies()
-  createForm.value = { name: '', url: '', proxy_id: null, os_type: '', task_prompt: '', auto_stop_keywords: '' }
+  createForm.value = { name: '', url: '', proxy_id: null, os_type: '' }
   showCreateDialog.value = true
 }
 
@@ -578,8 +500,6 @@ const submitCreate = async () => {
       url: createForm.value.url,
       proxy_id: createForm.value.proxy_id || null,
       os_type: createForm.value.os_type || '',
-      task_prompt: createForm.value.task_prompt || '',
-      auto_stop_keywords: createForm.value.auto_stop_keywords || '',
     }
     await api('/tasks', { method: 'POST', _body: data })
     ElMessage.success('任务创建成功')
@@ -694,41 +614,6 @@ const submitStart = async () => {
   }
 }
 
-const handleStop = async (task) => {
-  try {
-    await ElMessageBox.confirm('确定要停止此任务吗？这将关闭所有运行中的窗口。', '确认停止', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
-    const stopRes = await api(`/tasks/${task.id}/stop`, { method: 'POST' })
-    const failedStops = stopRes.data?.failed_stops
-    if (failedStops?.length > 0) {
-      const lines = failedStops.map(f => {
-        const id = f.browser_id || f.profile_uuid || '?'
-        return `窗口 ${id}: ${f.reason}`
-      })
-      ElMessage.warning({
-        message: `已关闭 ${stopRes.data?.closed_count || 0} 个窗口，失败 ${failedStops.length} 个：\n${lines.join('\n')}`,
-        duration: 0,
-        showClose: true,
-      })
-    } else {
-      ElMessage.success('任务已停止，所有窗口已关闭')
-    }
-    loadTasks()
-    if (isDetailPage.value) {
-      refreshBrowsers()
-    }
-    // 通知 App 停止全局轮询（所有窗口都已停止）
-    emit('automation-change', false)
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error('停止任务失败: ' + error.message)
-    }
-  }
-}
-
 const handleEdit = async (task) => {
   await loadProxies()
   currentTask.value = task
@@ -738,8 +623,6 @@ const handleEdit = async (task) => {
     url: task.url,
     proxy_id: task.proxy_id || null,
     os_type: task.os_type || '',
-    task_prompt: task.task_prompt || '',
-    auto_stop_keywords: task.auto_stop_keywords || '',
   }
   showEditDialog.value = true
 }
@@ -754,8 +637,6 @@ const submitEdit = async () => {
       url: editForm.value.url,
       proxy_id: editForm.value.proxy_id || null,
       os_type: editForm.value.os_type || '',
-      task_prompt: editForm.value.task_prompt || '',
-      auto_stop_keywords: editForm.value.auto_stop_keywords || '',
     }
     await api(`/tasks/${editForm.value.id}`, { method: 'PUT', _body: data })
     ElMessage.success('任务更新成功')
@@ -795,7 +676,6 @@ const handleDelete = async (task) => {
 
 const loadingBrowsers = ref(false)
 const deletingAll = ref(false)
-const stopping = ref(false)
 
 
 const handleCloseAll = async () => {
@@ -828,46 +708,6 @@ const handleCloseAll = async () => {
     }
   } finally {
     closingAll.value = false
-  }
-}
-
-const handleStopTask = async () => {
-  try {
-    await ElMessageBox.confirm('确定要停止该任务吗？将关闭所有窗口并将任务状态改为等待。', '停止任务', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
-    stopping.value = true
-    const stopRes = await api(`/tasks/${currentTask.value.id}/stop`, { method: 'POST' })
-    const failedStops = stopRes.data?.failed_stops
-    if (failedStops?.length > 0) {
-      const lines = failedStops.map(f => {
-        const id = f.browser_id || f.profile_uuid || '?'
-        return `窗口 ${id}: ${f.reason}`
-      })
-      ElMessage.warning({
-        message: `已关闭 ${stopRes.data?.closed_count || 0} 个窗口，失败 ${failedStops.length} 个：\n${lines.join('\n')}`,
-        duration: 0,
-        showClose: true,
-      })
-    } else {
-      ElMessage.success('任务已停止')
-    }
-    await loadTasks()
-    if (isDetailPage.value) {
-      currentTask.value.status = 'waiting'
-      currentTask.value.running_windows = 0
-      refreshBrowsers()
-    }
-    // 通知 App 停止全局轮询（所有窗口都已停止）
-    emit('automation-change', false)
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error('停止失败: ' + error.message)
-    }
-  } finally {
-    stopping.value = false
   }
 }
 
@@ -931,11 +771,13 @@ const handleDeleteAllBrowsers = async () => {
 
 const showHumanIntervention = ref(false)
 const currentIntervention = ref(null)
+const notifiedInterventionIds = ref(new Set())
 
 // 人工介入处理
 const handleHumanIntervention = (intervention) => {
   currentIntervention.value = intervention
   showHumanIntervention.value = true
+  notifiedInterventionIds.value.add(intervention.id)
 }
 
 const onHumanResume = async (intervention) => {
@@ -971,27 +813,16 @@ const onHumanAbort = async (intervention) => {
 
 // ========== 自动化操作 ==========
 
-const handleVisionAnalyze = async (browser) => {
-  try {
-    ElMessage.info('正在分析页面...')
-    const res = await analyzeVision(currentTask.value.id, browser.id, {})
-    if (res.ok) {
-      const controlCount = res.vision?.controls?.length || 0
-      ElMessage.success(`识别完成：${controlCount} 个控件`)
-      if (res.automation_result) {
-        ElMessage.info(res.automation_result.reason || '自动化执行完成')
-      }
-    } else {
-      ElMessage.error('分析失败: ' + (res.error || '未知错误'))
-    }
-    await refreshBrowsers()
-  } catch (error) {
-    ElMessage.error('分析失败: ' + error.message)
-  }
-}
-
 const handleStartAutomation = async (browser) => {
   try {
+    // 不再自动进行窗口画像；若窗口没有画像，提示用户先生成画像
+    const personaRes = await getPersona(currentTask.value.id, String(browser.id))
+    if (!personaRes.success || !personaRes.data?.persona) {
+      ElMessage.warning('请先为该窗口生成画像，再启动自动化')
+      openPersonaDialog(browser)
+      return
+    }
+
     const res = await startAutomation(currentTask.value.id, [browser.id])
     if (res.success) {
       ElMessage.success('自动化已启动')
@@ -1036,7 +867,9 @@ const handleStopAutomation = async (browser) => {
   try {
     const res = await stopAutomation(null, browser.id)
     if (res.success) {
-      ElMessage.success('自动化已停止')
+      ElMessage.success(res.message || '自动化已停止')
+    } else {
+      ElMessage.warning(res.message || '停止失败')
     }
     await refreshBrowsers()
   } catch (error) {
@@ -1044,38 +877,56 @@ const handleStopAutomation = async (browser) => {
   }
 }
 
-// ========== per-window 自动化开关 ==========
+// ========== 历史答案/画像 ==========
 
-const onBrowserSelectionChange = (selection) => {
-  selectedBrowsers.value = selection
-}
-
-const handleToggleAutomation = async (browser, enabled) => {
+const handleHistoryAnswers = async (browser) => {
+  currentHistoryBrowser.value = browser
+  historyAnswers.value = []
+  showHistoryDrawer.value = true
   try {
-    await setBrowserAutomationEnabled([browser.id], enabled)
-    ElMessage.success(`窗口 ${browser.id} 自动化已${enabled ? '启用' : '禁用'}`)
-    // 同步更新本地状态
-    const b = currentTask.value.browsers.find(b => b.id === browser.id)
-    if (b) b.automation_enabled = enabled ? 1 : 0
+    const response = await getBrowserHistoryAnswers(browser.id)
+    historyAnswers.value = response.data?.answers || []
   } catch (error) {
-    ElMessage.error('切换失败: ' + error.message)
+    ElMessage.error('加载历史答案失败: ' + error.message)
   }
 }
 
-const handleBatchEnableAutomation = async (enabled) => {
-  const ids = selectedBrowsers.value.map(b => b.id)
-  if (!ids.length) return
+const openPersonaDialog = async (browser) => {
+  currentPersonaBrowser.value = browser
+  personaRequirements.value = ''
+  personaResult.value = null
+  showPersonaDialog.value = true
+
+  // 加载当前窗口已存在的画像
   try {
-    await setBrowserAutomationEnabled(ids, enabled)
-    ElMessage.success(`已${enabled ? '启用' : '禁用'} ${ids.length} 个窗口的自动化`)
-    // 同步更新本地状态
-    for (const b of currentTask.value.browsers) {
-      if (ids.includes(b.id)) {
-        b.automation_enabled = enabled ? 1 : 0
-      }
+    const personaRes = await getPersona(currentTask.value.id, String(browser.id))
+    if (personaRes.success && personaRes.data?.persona) {
+      personaResult.value = personaRes.data.persona
+    }
+  } catch {
+    // 忽略加载失败，用户可重新生成
+  }
+}
+
+const submitGeneratePersona = async () => {
+  if (!currentPersonaBrowser.value || !currentTask.value) return
+  personaGenerating.value = true
+  try {
+    const response = await generateWindowPersona(
+      currentTask.value.id,
+      currentPersonaBrowser.value.id,
+      personaRequirements.value
+    )
+    if (response.success) {
+      personaResult.value = response.data?.persona || null
+      ElMessage.success('画像生成成功')
+    } else {
+      ElMessage.error(response.message || '画像生成失败')
     }
   } catch (error) {
-    ElMessage.error('批量操作失败: ' + error.message)
+    ElMessage.error('画像生成失败: ' + error.message)
+  } finally {
+    personaGenerating.value = false
   }
 }
 
@@ -1098,14 +949,28 @@ const startStatusPoll = () => {
     
     // 复用 refreshBrowsers 的原地替换逻辑，保证 Vue 响应式正确更新
     await refreshBrowsers()
-    // 检查是否有等待人工介入的
-    for (const b of (currentTask.value?.browsers || [])) {
-      if (b.automation_status === 'waiting_human') {
+
+    const waitingBrowsers = (currentTask.value?.browsers || []).filter(b => b.automation_status === 'waiting_human')
+    if (waitingBrowsers.length > 0) {
+      // 有窗口需要人工介入，显示消息提醒并尝试弹出介入弹窗
+      for (const b of waitingBrowsers) {
         ElMessage.warning({
           message: `窗口 ${b.id} 需要人工介入`,
           duration: 0,
           showClose: true,
         })
+      }
+      try {
+        const pendingRes = await getPendingInterventions()
+        const pendingList = pendingRes?.data?.pending || []
+        for (const iv of pendingList) {
+          if (iv.task_id === currentTask.value.id && !notifiedInterventionIds.value.has(iv.id)) {
+            handleHumanIntervention(iv)
+            break
+          }
+        }
+      } catch (e) {
+        console.error('[TasksView] 获取待处理介入失败:', e)
       }
     }
   }, 5000)
@@ -1132,44 +997,6 @@ const openAutomationConfig = (task) => {
 
 const onAutomationConfigSaved = () => {
   // 配置保存后无需特殊处理，下次启动时生效
-}
-
-// ========== 自动化日志相关 ==========
-
-const viewAutomationLog = async (browser) => {
-  currentBrowserLog.value = browser
-  logSteps.value = []
-  showLogDrawer.value = true
-  try {
-    const response = await api(`/automation/sessions/browser/${browser.id}/steps`).catch(() => ({ data: { steps: [] } }))
-    logSteps.value = response.data?.steps || []
-  } catch {
-    logSteps.value = []
-  }
-}
-
-const stepStateType = (state) => {
-  const map = { screenshot: 'info', vision: 'primary', answer: 'warning', automation: 'success', waiting: 'default' }
-  return map[state] || 'info'
-}
-
-const stepIconType = (state) => {
-  const map = { screenshot: 'info', vision: 'primary', answer: 'warning', automation: 'success', waiting: 'default' }
-  return map[state] || 'info'
-}
-
-const isSafeImageUrl = (url) => {
-  if (!url) return false
-  return url.startsWith('file://') || url.startsWith('data:image/')
-}
-
-const formatJson = (jsonStr) => {
-  try {
-    const obj = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr
-    return JSON.stringify(obj, null, 2).substring(0, 500)
-  } catch {
-    return String(jsonStr).substring(0, 500)
-  }
 }
 
 onMounted(() => {
@@ -1257,20 +1084,20 @@ const refreshBrowsers = async () => {
 
 .provider-banner__label {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-bottom: 4px;
 }
 
 .provider-banner__value {
   font-size: 18px;
   font-weight: 600;
-  color: #303133;
+  color: var(--el-text-color-primary);
 }
 
 .provider-banner__hint {
   margin-top: 6px;
   font-size: 12px;
-  color: #606266;
+  color: var(--el-text-color-regular);
 }
 
 /* ---- 详情页 ---- */
@@ -1329,94 +1156,38 @@ const refreshBrowsers = async () => {
 /* ---- 通用 ---- */
 .form-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-top: 4px;
 }
 
 .form-hint-inline {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-left: 8px;
 }
 
 .state-text {
   font-size: 12px;
-  color: #606266;
+  color: var(--el-text-color-regular);
 }
 
-.task-prompt-text {
-  font-size: 13px;
-  color: #606266;
-  white-space: pre-wrap;
-  word-break: break-all;
+.persona-result {
+  margin-top: 16px;
+  padding: 12px;
+  background-color: var(--el-fill-color-light);
+  border-radius: 4px;
 }
 
-/* ---- 自动化日志抽屉 ---- */
-.log-summary {
-  margin-bottom: 16px;
-}
-
-.steps-timeline {
-  padding-left: 0;
-}
-
-.step-item {
-  padding-bottom: 4px;
-}
-
-.step-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.persona-result-title {
+  font-weight: 600;
   margin-bottom: 8px;
 }
 
-.step-index {
-  font-weight: 600;
-  color: #409eff;
-  font-size: 13px;
-}
-
-.step-time {
-  font-size: 12px;
-  color: #909399;
-  margin-left: auto;
-}
-
-.step-screenshot {
-  margin: 8px 0;
-}
-
-.step-image {
-  max-height: 200px;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  background: #f5f7fa;
-}
-
-.step-detail {
-  margin-top: 6px;
-}
-
-.step-detail-label {
-  font-size: 12px;
-  color: #606266;
-  margin-bottom: 4px;
-}
-
-.step-json {
-  background: #f5f7fa;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  padding: 8px;
-  font-size: 11px;
-  font-family: 'Consolas', monospace;
-  color: #606266;
-  max-height: 150px;
-  overflow-y: auto;
+.persona-result pre {
+  margin: 0;
   white-space: pre-wrap;
   word-break: break-all;
-  margin: 0;
+  font-size: 13px;
 }
 
 /* 长链接处理 */

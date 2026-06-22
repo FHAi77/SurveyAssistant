@@ -301,6 +301,7 @@ async def get_vlm_settings():
 async def save_vlm_settings(vlm: Dict[str, Any]):
     """保存 VLM 配置"""
     await set_setting("vlm", vlm)
+    settings.vlm = vlm
     return {"success": True, "message": "VLM 配置已保存"}
 
 
@@ -318,6 +319,7 @@ async def get_llm_settings():
 async def save_llm_settings(llm: Dict[str, Any]):
     """保存 LLM 配置"""
     await set_setting("llm", llm)
+    settings.llm = llm
     return {"success": True, "message": "LLM 配置已保存"}
 
 
@@ -344,7 +346,7 @@ async def get_dashscope_settings():
 async def save_dashscope_settings(body: Dict[str, Any]):
     """
     保存阿里百炼统一配置：vlm_model 和 llm_model 分别写入 vlm / llm DB 键，
-    api_url 和 api_key 同步写入两者。
+    api_url 和 api_key 同步写入两者，并更新全局 settings 对象。
     """
     api_url = body.get("api_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1"
     api_key = body.get("api_key") or ""
@@ -367,6 +369,10 @@ async def save_dashscope_settings(body: Dict[str, Any]):
     }
     await set_setting("vlm", vlm_payload)
     await set_setting("llm", llm_payload)
+
+    settings.vlm = vlm_payload
+    settings.llm = llm_payload
+
     return {"success": True, "message": "阿里百炼配置已保存"}
 
 

@@ -8,12 +8,15 @@ Survey Assistant - AI 问卷调查自动化平台
 FastAPI 主程序入口
 """
 import asyncio
+import json
 import os
 import signal
 import subprocess
 import sys
 from pathlib import Path
 from contextlib import asynccontextmanager
+
+import aiosqlite
 
 # PyInstaller 冻结环境：将 _internal/python 加入 sys.path，使 bundled 模块可被导入
 if getattr(sys, 'frozen', False):
@@ -45,7 +48,7 @@ else:
     pass
 
 from core.config import settings
-from core.database import create_tables
+from core.database import create_tables, db_path
 from core.engine.database_migration import migrate as sa_migrate
 from core.adspower.manager import adspower_manager
 from core.license import license_client
@@ -90,6 +93,23 @@ async def lifespan(app: FastAPI):
     await create_tables()
     await sa_migrate()
     logger.info("数据库初始化完成")
+
+    # 后端重启后，内存中的引擎线程已丢失，重置浏览器自动化状态避免僵尸状态
+    try:
+        async with aiosqlite.connect(db_path) as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA busy_timeout=10000")
+            await db.execute(
+                "UPDATE browsers SET automation_status = 'idle', current_state = '' "
+                "WHERE automation_status IN ('running', 'paused', 'waiting_human', 'stopping')"
+            )
+            await db.commit()
+        logger.info("已重置浏览器自动化状态")
+    except Exception as e:
+        logger.warning(f"重置浏览器自动化状态失败: {e}")
+
+    # 从数据库加载配置到全局 settings 对象
+    await _load_settings_to_global()
 
     # 检查授权状态
     if settings.license.auto_verify_on_startup:
@@ -313,6 +333,42 @@ async def get_countries():
         "success": True,
         "data": SUPPORTED_COUNTRIES
     }
+
+
+async def _load_settings_to_global():
+    """从数据库加载配置到全局 settings 对象"""
+    try:
+        from core.database import _get_db_path
+        db_path = _get_db_path()
+
+        async with aiosqlite.connect(db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("SELECT key, value FROM app_settings")
+            rows = await cursor.fetchall()
+
+            for row in rows:
+                try:
+                    value = json.loads(row["value"])
+                    key = row["key"]
+
+                    # 特殊处理 VLM 和 LLM 配置（使用 Pydantic 模型）
+                    if key == "vlm":
+                        from core.config import VLMConfig
+                        settings.vlm = VLMConfig(**value)
+                    elif key == "llm":
+                        from core.config import LLMConfig
+                        settings.llm = LLMConfig(**value)
+                    else:
+                        setattr(settings, key, value)
+
+                except (json.JSONDecodeError, AttributeError, Exception) as e:
+                    logger.debug(f"跳过配置 {row['key']}: {e}")
+
+        logger.info("全局配置已从数据库加载")
+        logger.info(f"VLM API Key: {'已配置' if settings.vlm.api_key else '未配置'}")
+        logger.info(f"LLM API Key: {'已配置' if settings.llm.api_key else '未配置'}")
+    except Exception as e:
+        logger.warning(f"加载全局配置失败: {e}")
 
 
 @app.get("/")

@@ -18,7 +18,7 @@ from core.license import license_client
 from core.browser.browser_manager import browser_manager
 from core.adspower.manager import adspower_manager
 from core.engine.window_manager import get_window_manager
-from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse, TaskStartRequest, BrowserInfo
+from schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskListResponse
 from core.engine.database_migration import ensure_automation_config
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -46,8 +46,7 @@ async def get_tasks(
     async with db.execute(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
-               t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
-               t.task_prompt, t.auto_stop_keywords,
+               t.os_type, t.error_message, t.created_at, t.updated_at,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -82,13 +81,10 @@ async def get_tasks(
                 "profile_id": row[5],
                 "proxy_id": row[6],
                 "os_type": row[7],
-                "status": row[8],
-                "error_message": row[9],
-                "created_at": row[10],
-                "updated_at": row[11],
-                "task_prompt": row[12] or "",
-                "auto_stop_keywords": row[13] or "",
-                "proxy_name": row[14],
+                "error_message": row[8],
+                "created_at": row[9],
+                "updated_at": row[10],
+                "proxy_name": row[11],
                 "total_windows": total_windows,
                 "running_windows": running_windows,
                 "browser_provider": active_provider,
@@ -121,12 +117,12 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
 
     cursor = await db.execute(
         """
-        INSERT INTO tasks (name, url, count, country, proxy_id, os_type, status,
-                           task_prompt, enable_vision_cache, auto_stop_keywords)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (name, url, count, country, proxy_id, os_type,
+                           enable_vision_cache)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (task.name, task.url, task.count, task.country, task.proxy_id, task.os_type, 'pending',
-         task.task_prompt, task.enable_vision_cache, task.auto_stop_keywords)
+        (task.name, task.url, task.count, task.country, task.proxy_id, task.os_type,
+         task.enable_vision_cache)
     )
     task_id = cursor.lastrowid
     await db.commit()
@@ -142,7 +138,7 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
     async with db.execute(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
-               t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
+               t.os_type, t.error_message, t.created_at, t.updated_at,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -163,11 +159,10 @@ async def create_task(task: TaskCreate, db: aiosqlite.Connection = Depends(get_d
                     "profile_id": row[5],
                     "proxy_id": row[6],
                     "os_type": row[7],
-                    "status": row[8],
-                    "error_message": row[9],
-                    "created_at": row[10],
-                    "updated_at": row[11],
-                    "proxy_name": row[12],
+                    "error_message": row[8],
+                    "created_at": row[9],
+                    "updated_at": row[10],
+                    "proxy_name": row[11],
                     "total_windows": 0,
                     "running_windows": 0,
                     "browser_provider": active_provider,
@@ -183,8 +178,7 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
     async with db.execute(
         """
         SELECT t.id, t.name, t.url, t.count, t.country, t.profile_id, t.proxy_id,
-               t.os_type, t.status, t.error_message, t.created_at, t.updated_at,
-               t.task_prompt, t.auto_stop_keywords,
+               t.os_type, t.error_message, t.created_at, t.updated_at,
                p.name as proxy_name
         FROM tasks t
         LEFT JOIN proxies p ON t.proxy_id = p.id
@@ -236,13 +230,10 @@ async def get_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
                 "profile_id": row[5],
                 "proxy_id": row[6],
                 "os_type": row[7],
-                "status": row[8],
-                "error_message": row[9],
-                "created_at": row[10],
-                "updated_at": row[11],
-                "task_prompt": row[12] or "",
-                "auto_stop_keywords": row[13] or "",
-                "proxy_name": row[14],
+                "error_message": row[8],
+                "created_at": row[9],
+                "updated_at": row[10],
+                "proxy_name": row[11],
                 "total_windows": len(browsers),
                 "running_windows": running_windows,
                 "browser_provider": active_provider,
@@ -269,10 +260,7 @@ async def update_task(task_id: int, task: TaskUpdate, db: aiosqlite.Connection =
     if task.url is not None:
         updates.append("url = ?")
         params.append(task.url)
-    if task.status is not None:
-        updates.append("status = ?")
-        params.append(task.status)
-    
+
     # 处理代理更新：proxy_id=0 表示清除代理（不使用），None 表示不修改
     if "proxy_id" in task.model_fields_set:
         updates.append("proxy_id = ?")
@@ -281,12 +269,6 @@ async def update_task(task_id: int, task: TaskUpdate, db: aiosqlite.Connection =
     if task.os_type is not None:
         updates.append("os_type = ?")
         params.append(task.os_type)
-    if task.task_prompt is not None:
-        updates.append("task_prompt = ?")
-        params.append(task.task_prompt)
-    if task.auto_stop_keywords is not None:
-        updates.append("auto_stop_keywords = ?")
-        params.append(task.auto_stop_keywords)
 
     if updates:
         updates.append("updated_at = CURRENT_TIMESTAMP")
@@ -439,13 +421,6 @@ async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection =
         all_profiles: list = []
 
         logger.info(f"[start_task {task_id}] Octo mode | 每次启动全新会话，需要新建 {count} 个窗口")
-
-    # 更新任务状态
-    await db.execute(
-        "UPDATE tasks SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (task_id,)
-    )
-    await db.commit()
 
     # ── 复用已有窗口：启动并更新 DB ──────────────────────────────────────────
     for rec in reuse_list:
@@ -724,7 +699,7 @@ async def stop_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
             await asyncio.sleep(0.8)
 
     await db.execute(
-        "UPDATE tasks SET status = 'waiting', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE tasks SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
         (task_id,)
     )
     await db.commit()

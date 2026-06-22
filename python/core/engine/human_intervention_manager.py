@@ -160,6 +160,7 @@ class HumanInterventionManager:
             "slot_id": req.slot_id,
             "session_id": req.session_id,
             "reason": req.reason,
+            "screenshot_b64": req.screenshot_b64,
             "status": req.status,
             "resolution": req.resolution,
             "created_at": req.created_at,

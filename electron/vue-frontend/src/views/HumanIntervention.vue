@@ -169,12 +169,12 @@ const handleAbort = () => {
 }
 
 .info-item .label {
-  color: #909399;
+  color: var(--el-text-color-secondary);
 }
 
 .section-label {
   font-size: 13px;
-  color: #606266;
+  color: var(--el-text-color-regular);
   margin-bottom: 8px;
   font-weight: 500;
 }
@@ -184,16 +184,16 @@ const handleAbort = () => {
 }
 
 .screenshot-image {
-  border: 1px solid #dcdfe6;
+  border: 1px solid var(--el-border-color-light);
   border-radius: 4px;
   max-height: 300px;
   width: 100%;
-  background: #f5f7fa;
+  background: var(--el-fill-color-light);
 }
 
 .action-guide {
-  background: #f0f9eb;
-  border: 1px solid #e1f3d8;
+  background: var(--el-color-success-light-9);
+  border: 1px solid var(--el-color-success-light-5);
   border-radius: 4px;
   padding: 12px 16px;
 }
@@ -205,7 +205,7 @@ const handleAbort = () => {
 
 .action-guide li {
   font-size: 13px;
-  color: #606266;
+  color: var(--el-text-color-regular);
   line-height: 1.8;
 }
 
@@ -217,7 +217,7 @@ const handleAbort = () => {
 
 .timeout-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-right: auto;
 }
 </style>

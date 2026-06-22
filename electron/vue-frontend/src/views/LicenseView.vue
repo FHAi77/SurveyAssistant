@@ -58,7 +58,7 @@
       <div v-if="!licenseInfo.is_activated || licenseInfo.days_remaining <= 7" class="license-qr-section">
         <h4 style="margin-bottom: 16px;">购买授权</h4>
         <img src="../assets/qr.jpg" alt="购买二维码" class="license-qr" />
-        <p style="color: #666; margin-top: 8px;">扫描二维码联系客服购买授权码</p>
+        <p class="license-info-label" style="margin-top: 8px;">扫描二维码联系客服购买授权码</p>
       </div>
 
       <!-- 价格信息 -->
@@ -118,19 +118,19 @@
       <el-timeline>
         <el-timeline-item type="primary">
           <h4>购买授权码</h4>
-          <p style="color: #666;">扫描二维码或联系客服购买授权码</p>
+          <p class="license-info-label">扫描二维码或联系客服购买授权码</p>
         </el-timeline-item>
         <el-timeline-item type="success">
           <h4>输入授权码</h4>
-          <p style="color: #666;">在上方输入框中输入您获得的授权码</p>
+          <p class="license-info-label">在上方输入框中输入您获得的授权码</p>
         </el-timeline-item>
         <el-timeline-item type="warning">
           <h4>点击激活</h4>
-          <p style="color: #666;">点击激活按钮完成授权绑定</p>
+          <p class="license-info-label">点击激活按钮完成授权绑定</p>
         </el-timeline-item>
         <el-timeline-item type="info">
           <h4>开始使用</h4>
-          <p style="color: #666;">激活成功后即可使用全部功能</p>
+          <p class="license-info-label">激活成功后即可使用全部功能</p>
         </el-timeline-item>
       </el-timeline>
     </el-card>
@@ -294,7 +294,7 @@ onMounted(() => {
 }
 
 .license-card {
-  background: #fff;
+  background: var(--el-bg-color);
   border-radius: 8px;
   padding: 32px;
   margin-bottom: 24px;
@@ -309,7 +309,7 @@ onMounted(() => {
 
 .license-subtitle {
   text-align: center;
-  color: #666;
+  color: var(--el-text-color-regular);
   margin-bottom: 24px;
 }
 
@@ -321,18 +321,18 @@ onMounted(() => {
 }
 
 .license-status.activated {
-  background: #f6ffed;
-  border: 1px solid #b7eb8f;
+  background: var(--el-color-success-light-9);
+  border: 1px solid var(--el-color-success-light-5);
 }
 
 .license-status.trial {
-  background: #e6f7ff;
-  border: 1px solid #91d5ff;
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-5);
 }
 
 .license-status.expired {
-  background: #fff2f0;
-  border: 1px solid #ffccc7;
+  background: var(--el-color-danger-light-9);
+  border: 1px solid var(--el-color-danger-light-5);
 }
 
 .license-status-icon {
@@ -346,7 +346,7 @@ onMounted(() => {
 }
 
 .license-status-desc {
-  color: #666;
+  color: var(--el-text-color-regular);
 }
 
 .license-qr-section {
@@ -363,7 +363,7 @@ onMounted(() => {
   text-align: center;
   margin-bottom: 24px;
   padding: 16px;
-  background: #f5f5f5;
+  background: var(--el-fill-color-light);
   border-radius: 8px;
 }
 
@@ -413,13 +413,13 @@ onMounted(() => {
 
 .license-info-item {
   padding: 12px;
-  background: #f5f5f5;
+  background: var(--el-fill-color-light);
   border-radius: 4px;
 }
 
 .license-info-label {
   font-size: 12px;
-  color: #666;
+  color: var(--el-text-color-regular);
   margin-bottom: 4px;
 }
 
@@ -430,20 +430,20 @@ onMounted(() => {
 
 .license-info-hint {
   font-size: 11px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-top: 4px;
 }
 
 .trial-tip {
   padding: 10px;
-  background: #e6f7ff;
+  background: var(--el-color-primary-light-9);
   border-radius: 6px;
-  border: 1px solid #91d5ff;
+  border: 1px solid var(--el-color-primary-light-5);
 }
 
 .form-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   margin-top: 4px;
 }
 </style>
