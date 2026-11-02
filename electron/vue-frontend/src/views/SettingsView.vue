@@ -82,12 +82,12 @@
             <div class="form-hint">浏览器启动超时时间，超时后弹出详细错误提示并记录日志</div>
           </el-form-item>
           <el-form-item label="窗口宽度比例 (%)">
-            <el-input-number v-model="switchForm.adspower.desktop_width_ratio" :min="10" :max="100" />
-            <div class="form-hint">浏览器窗口宽度占屏幕宽度的百分比，默认66.7%</div>
+            <el-input-number v-model="switchForm.adspower.desktop_width_ratio" :min="50" :max="90" />
+            <div class="form-hint">按指纹声明的 1920x1080 计算，默认 66.7%（约 1280 宽）</div>
           </el-form-item>
           <el-form-item label="窗口高度比例 (%)">
-            <el-input-number v-model="switchForm.adspower.desktop_height_ratio" :min="10" :max="100" />
-            <div class="form-hint">浏览器窗口高度占屏幕高度的百分比，默认95%</div>
+            <el-input-number v-model="switchForm.adspower.desktop_height_ratio" :min="50" :max="80" />
+            <div class="form-hint">按指纹声明的 1920x1080 计算，默认 80%（约 864 高），避免窗口贴近屏幕边缘</div>
           </el-form-item>
         </el-form>
 
@@ -112,12 +112,12 @@
             </div>
           </el-form-item>
           <el-form-item label="窗口宽度比例 (%)">
-            <el-input-number v-model="switchForm.octo.desktop_width_ratio" :min="10" :max="100" />
-            <div class="form-hint">浏览器窗口宽度占屏幕宽度的百分比，默认66.7%</div>
+            <el-input-number v-model="switchForm.octo.desktop_width_ratio" :min="50" :max="90" />
+            <div class="form-hint">按 1920x1080 基准计算，默认 66.7%（约 1280 宽）</div>
           </el-form-item>
           <el-form-item label="窗口高度比例 (%)">
-            <el-input-number v-model="switchForm.octo.desktop_height_ratio" :min="10" :max="100" />
-            <div class="form-hint">浏览器窗口高度占屏幕高度的百分比，默认95%</div>
+            <el-input-number v-model="switchForm.octo.desktop_height_ratio" :min="50" :max="80" />
+            <div class="form-hint">按 1920x1080 基准计算，默认 80%（约 864 高）</div>
           </el-form-item>
         </el-form>
       </div>
@@ -429,14 +429,14 @@ const switchForm = reactive({
     api_key: '',
     launch_timeout: 120,
     desktop_width_ratio: 66.7,
-    desktop_height_ratio: 95,
+    desktop_height_ratio: 80,
   },
   octo: {
     api_url: 'http://localhost:58888',
     launch_timeout: 60,
     start_page: 'https://ipinfo.io/json',
     desktop_width_ratio: 66.7,
-    desktop_height_ratio: 95,
+    desktop_height_ratio: 80,
   },
 })
 
@@ -462,7 +462,7 @@ const openBrowserSwitchDialog = () => {
     switchForm.adspower.api_key = ''
     switchForm.adspower.launch_timeout = cfg.launch_timeout || 120
     switchForm.adspower.desktop_width_ratio = launchCfg.desktop_width_ratio || 66.7
-    switchForm.adspower.desktop_height_ratio = launchCfg.desktop_height_ratio || 95
+    switchForm.adspower.desktop_height_ratio = launchCfg.desktop_height_ratio || 80
   } else if (current?.provider === 'octo_one_time') {
     const cfg = current.connection_config || {}
     const launchCfg = current.default_launch_config || {}
@@ -470,7 +470,7 @@ const openBrowserSwitchDialog = () => {
     switchForm.octo.launch_timeout = cfg.launch_timeout || 60
     switchForm.octo.start_page = launchCfg.start_page || 'https://ipinfo.io/json'
     switchForm.octo.desktop_width_ratio = launchCfg.desktop_width_ratio || 66.7
-    switchForm.octo.desktop_height_ratio = launchCfg.desktop_height_ratio || 95
+    switchForm.octo.desktop_height_ratio = launchCfg.desktop_height_ratio || 80
   }
   switchStep.value = 1
   testResult.value = null

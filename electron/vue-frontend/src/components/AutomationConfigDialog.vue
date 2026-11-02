@@ -69,14 +69,20 @@
             />
             <div class="form-hint">每行一个关键词，检测到任意一个即自动停止自动化答题</div>
           </el-form-item>
-          <el-form-item label="自动重启关键词">
+          <el-form-item label="重启关键词">
             <el-input
               v-model="form.auto_restart_keywords"
               type="textarea"
               :rows="5"
               placeholder="每行一个关键词，命中后关闭窗口并重新打开&#10;例如：&#10;超时&#10;错误&#10;崩溃"
             />
-            <div class="form-hint">每行一个关键词，命中后自动关闭窗口并重新打开</div>
+            <div class="form-hint">
+              自动检测窗口内所有标签页（AdsPower 启动页除外），页面加载完成后命中任意关键词，立即关闭该窗口并用原环境重新打开
+            </div>
+          </el-form-item>
+          <el-form-item label="单窗口重启上限">
+            <el-input-number v-model="form.max_restart_count" :min="1" :max="20" />
+            <div class="form-hint">同一窗口命中关键词最多重启多少次，超过后停止自动重启并记录错误信息</div>
           </el-form-item>
         </el-form>
       </el-collapse-item>

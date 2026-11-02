@@ -22,19 +22,27 @@ def _resolve_db_path() -> str:
 
 def _update_browser_db_status(browser_id: int, automation_status: str,
                                current_state: str = "") -> None:
-    """同步写 DB 的 automation_status 和 current_state（供线程调用）"""
+    """同步写 DB 的 automation_status 和 current_state（供线程调用）。
+
+    DB 可能正被 API 请求/其它引擎线程写入，这里只做尽力而为的状态同步，
+    写失败仅记录日志，绝不向上抛异常（否则批量关闭会被锁冲突打断）。
+    """
     import sqlite3
     db_path = _resolve_db_path()
-    conn = sqlite3.connect(db_path, timeout=10)
-    conn.execute("PRAGMA busy_timeout=10000")
+    conn = None
     try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
         conn.execute(
             "UPDATE browsers SET automation_status=?, current_state=? WHERE id=?",
             (automation_status, current_state, browser_id)
         )
         conn.commit()
+    except Exception as e:
+        logger.warning(f"[WindowManager] 更新窗口状态失败 browser={browser_id}: {e}")
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 class WindowManager:
@@ -73,13 +81,12 @@ class WindowManager:
         如果调用方未提供 page，则由引擎线程自行在其内部事件循环中创建 Playwright
         CDP 连接，避免跨线程使用 Playwright 对象导致死锁。
         """
-        from core.database import db_path
+        from core.database import db_path, _configure_db
 
         # 读取 per-window 开关 + 任务级自动化配置
         automation_config_row = None
         async with aiosqlite.connect(db_path) as db:
-            await db.execute("PRAGMA journal_mode=WAL")
-            await db.execute("PRAGMA busy_timeout=10000")
+            await _configure_db(db)
             async with db.execute(
                 "SELECT automation_enabled FROM browsers WHERE id = ?",
                 (browser_id,)
@@ -234,7 +241,8 @@ class WindowManager:
                 info = self._engines[browser_id]
 
         if info is None:
-            _update_browser_db_status(browser_id, "idle", "")
+            # 同步 sqlite 写可能因锁等待较久，放到线程里避免阻塞事件循环
+            await asyncio.to_thread(_update_browser_db_status, browser_id, "idle", "")
             return True
 
         with self._lock_inner:
@@ -263,9 +271,22 @@ class WindowManager:
             except Exception as e:
                 logger.warning(f"[WindowManager] 关闭 Playwright browser 失败 browser={browser_id}: {e}")
 
-        _update_browser_db_status(browser_id, "idle", "")
+        await asyncio.to_thread(_update_browser_db_status, browser_id, "idle", "")
         logger.info(f"[WindowManager] 引擎已停止 browser={browser_id}")
         return True
+
+    def get_engine_info(self, browser_id: int) -> Optional[Dict[str, Any]]:
+        """返回引擎快照（未运行时返回 None），用于关键词重启后恢复自动化。"""
+        with self._lock_inner:
+            info = self._engines.get(browser_id)
+            if not info:
+                return None
+            return {
+                "task_id": info.get("task_id"),
+                "slot_id": info.get("slot_id"),
+                "ws_endpoint": info.get("ws_endpoint"),
+                "status": info.get("status"),
+            }
 
     async def reconnect_cdp(
         self,

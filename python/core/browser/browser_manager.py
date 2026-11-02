@@ -58,7 +58,7 @@ def randomize_proxy_username(username: str) -> str:
     return new_username
 
 from loguru import logger
-from core.adspower.manager import adspower_manager
+from core.adspower.manager import adspower_manager, DESKTOP_SCREEN_WIDTH, DESKTOP_SCREEN_HEIGHT
 from core.browser.octo_client import OctoClient
 from core.database import db_path
 
@@ -77,8 +77,8 @@ DEFAULT_ACTIVE_BROWSER_CONFIG = {
         "delete_cache": True,
         "debug_port": True,   # Octo 需要
         "timeout": 60,
-        "desktop_width_ratio": 66.7,   # 窗口宽度比例(%)
-        "desktop_height_ratio": 95,    # 窗口高度比例(%)
+        "desktop_width_ratio": 66.7,   # 窗口宽度比例(%)，基于 1920x1080
+        "desktop_height_ratio": 80,    # 窗口高度比例(%)，基于 1920x1080
     },
     "last_healthcheck_status": "unknown",
     "last_healthcheck_message": "未检查",
@@ -192,8 +192,10 @@ async def _get_settings_connection() -> aiosqlite.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(db_path)
     conn.row_factory = aiosqlite.Row
-    await conn.execute("PRAGMA journal_mode=WAL")
     await conn.execute("PRAGMA busy_timeout=10000")
+    # journal_mode 是数据库文件的持久属性（database.py 初始化时已设置），
+    # 每次连接重复执行会在其它连接已打开时阻塞约 5s（sqlite 连接超时），
+    # 直接拖慢窗口启动/关闭。这里不再重复设置。
     await conn.execute(
         """
         CREATE TABLE IF NOT EXISTS app_settings (
@@ -260,40 +262,70 @@ def _normalize_launch_defaults(config: Optional[Dict[str, Any]]) -> Dict[str, An
         "debug_port": bool(current.get("debug_port", True)),   # Octo 需要
         "timeout": int(current.get("timeout", 60)),             # Octo 需要
         "start_page": current.get("start_page") or "https://ipinfo.io/json",  # Octo 启动页 URL，默认检测 IP
-        "desktop_width_ratio": float(current.get("desktop_width_ratio") or 66.7),
-        "desktop_height_ratio": float(current.get("desktop_height_ratio") or 95),
+        "desktop_width_ratio": min(max(float(current.get("desktop_width_ratio") or 66.7), 50.0), 90.0),
+        "desktop_height_ratio": min(max(float(current.get("desktop_height_ratio") or 80), 50.0), 80.0),
     }
+
+
+def _get_host_dpi_scale() -> float:
+    """
+    宿主机 DPI 缩放（125% → 1.25）。
+
+    AdsPower 的 screen_resolution 是物理像素，而 Chrome 的 --window-size 用 DIP
+    （受系统缩放影响），不换算会让窗口高度贴近甚至超出可用屏幕高度。
+    """
+    # DPI-unaware 进程调用 GetDpiForSystem 会固定返回 96，优先读注册表实际缩放
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop\WindowMetrics"
+        ) as key:
+            dpi, _ = winreg.QueryValueEx(key, "AppliedDPI")
+        if dpi:
+            return float(dpi) / 96.0
+    except Exception:
+        pass
+    try:
+        import ctypes
+        dpi = int(ctypes.windll.user32.GetDpiForSystem())
+        if dpi > 0:
+            return dpi / 96.0
+    except Exception:
+        pass
+    return 1.0
 
 
 def _calculate_window_size(launch_config: Dict[str, Any]) -> tuple:
     """
-    根据启动配置计算浏览器窗口大小。
-    
+    按指纹中声明的虚拟分辨率（1920x1080）计算浏览器窗口大小。
+
+    不再使用宿主显示器尺寸：宿主分辨率不同会让同一任务在不同机器上
+    得到完全不同的窗口/视口尺寸，与指纹里的 screen_resolution 对不上。
+
     参数:
         launch_config: 启动配置，包含 desktop_width_ratio, desktop_height_ratio
-    
+
     返回:
-        (width, height) 元组
+        (width, height) 元组，单位为 DIP
     """
-    # 桌面模式：使用屏幕比例
     try:
-        import screeninfo
-        monitors = screeninfo.get_monitors()
-        if monitors:
-            # 使用主显示器
-            monitor = monitors[0]
-            width_ratio = float(launch_config.get("desktop_width_ratio") or 66.7)
-            height_ratio = float(launch_config.get("desktop_height_ratio") or 95)
-            width = int(monitor.width * width_ratio / 100)
-            height = int(monitor.height * height_ratio / 100)
-            return (width, height)
-    except Exception:
-        # 如果无法获取屏幕信息，使用默认值（1920*1080屏幕的2/3和95%）
-        pass
-    # 默认值：基于1920x1080屏幕
-    width = int(1920 * 0.667)
-    height = int(1080 * 0.95)
-    return (width, height)
+        width_ratio = float(launch_config.get("desktop_width_ratio") or 66.7)
+    except (TypeError, ValueError):
+        width_ratio = 66.7
+    try:
+        height_ratio = float(launch_config.get("desktop_height_ratio") or 80)
+    except (TypeError, ValueError):
+        height_ratio = 80
+
+    # 限制在合理区间，避免窗口宽/高贴近屏幕边缘导致视口尺寸异常
+    width_ratio = min(max(width_ratio, 50.0), 90.0)
+    height_ratio = min(max(height_ratio, 50.0), 80.0)
+
+    scale = _get_host_dpi_scale()
+    return (
+        max(800, int(DESKTOP_SCREEN_WIDTH * width_ratio / 100 / scale)),
+        max(600, int(DESKTOP_SCREEN_HEIGHT * height_ratio / 100 / scale)),
+    )
 
 
 def _build_config_payload(
@@ -390,7 +422,7 @@ async def save_active_browser_settings(
 
 async def has_running_browsers() -> bool:
     conn = await aiosqlite.connect(db_path)
-    await conn.execute("PRAGMA journal_mode=WAL")
+    # journal_mode 为持久属性，无需每次连接重复设置（见 _get_settings_connection）
     await conn.execute("PRAGMA busy_timeout=10000")
     try:
         async with conn.execute(
@@ -433,12 +465,16 @@ class AdsPowerProvider:
 
         defaults = request.default_launch_config or {}
         delete_cache = True  # 始终清理缓存，由 AdsPower 客户端管理 profile 限制
-        headless = True  # 始终无头模式
+        # 无头模式跟随启动配置，默认 False（有头），否则 AdsPower 窗口不可见
+        headless = bool(defaults.get("headless", False))
 
         # 计算窗口大小
         window_width, window_height = _calculate_window_size(defaults)
         launch_args = [f"--window-size={window_width},{window_height}"]
-        logger.info(f"[AdsPowerProvider] 窗口大小: {window_width}x{window_height}")
+        logger.info(
+            f"[AdsPowerProvider] 窗口大小: {window_width}x{window_height}, "
+            f"headless={headless}"
+        )
 
         try:
             instance = await adspower_manager.launch_profile(
@@ -502,8 +538,26 @@ class AdsPowerProvider:
                 api_key=conn_cfg.get("api_key") or "",
                 timeout=int(conn_cfg.get("launch_timeout") or 120),
             )
-            return await adspower_manager.stop_browser(browser_id)
-        except Exception:
+            if await adspower_manager.stop_browser(browser_id):
+                return True
+            # 后端重启后 active_browsers 已为空，但 AdsPower 里窗口可能仍在运行，
+            # 此时直接按 profile_id 调关闭接口（2011005 = 环境未运行，视为已关闭）
+            if profile_id:
+                result = await adspower_manager.client.profile_stop(profile_id)
+                if not isinstance(result, dict):
+                    return False
+                code = result.get("code", -1)
+                msg = str(result.get("msg") or "").lower()
+                if code in (0, 2011005):
+                    return True
+                # 环境本来就没开（重复关闭/已在外部关闭）同样视为成功
+                return any(k in msg for k in ("not open", "not running", "不存在"))
+            return False
+        except Exception as e:
+            logger.warning(
+                f"[AdsPowerProvider] 关闭环境失败 browser={browser_id} "
+                f"profile={profile_id}: {e}"
+            )
             return False
 
 
@@ -1326,40 +1380,8 @@ class BrowserManager:
                 f"provider_response={json.dumps(result.provider_response, ensure_ascii=False)}"
             )
 
-        # 写入快照字段到 DB
-        conn = await aiosqlite.connect(db_path)
-        await conn.execute("PRAGMA journal_mode=WAL")
-        await conn.execute("PRAGMA busy_timeout=10000")
-        try:
-            await asyncio.sleep(0)  # 让出控制权
-            # Octo：provider 返回的 uuid 覆盖 placeholder profile_uuid（如 octo_one_time_1）
-            final_profile_id = result.profile_id or profile_id
-            await conn.execute(
-                """
-                UPDATE browsers SET
-                    status = ?,
-                    ws_endpoint = ?,
-                    profile_uuid = ?,
-                    provider = ?,
-                    proxy_snapshot = ?,
-                    fingerprint_snapshot = ?,
-                    provider_response = ?
-                WHERE id = ?
-                """,
-                (
-                    result.status,
-                    result.ws_endpoint,
-                    final_profile_id,
-                    result.provider,
-                    json.dumps(result.proxy_snapshot, ensure_ascii=False),
-                    json.dumps(result.fingerprint_snapshot, ensure_ascii=False),
-                    json.dumps(result.provider_response, ensure_ascii=False),
-                    browser_id,
-                ),
-            )
-            await conn.commit()
-        finally:
-            await conn.close()
+        # 注意：不再在此处开新连接写 DB（避免与外层 Depends(get_db) 连接竞争 WAL 写锁）
+        # 快照字段由调用方（tasks.py start_task）用自己持有的 db 连接统一写入
 
         return result
 

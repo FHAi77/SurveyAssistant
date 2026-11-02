@@ -20,6 +20,7 @@ class TaskCreate(BaseModel):
     proxy_id: Optional[int] = Field(default=None, description="关联的代理ID")
     os_type: str = Field(default="", description="OS type: Windows/Mac OS X/Android/iOS/Linux")
     enable_vision_cache: int = Field(default=1, description="是否启用 VLM 缓存（1=启用，0=禁用）")
+    maintain_count: int = Field(default=1, ge=1, le=20, description="保持窗口数量（启动后自动维持）")
 
     @field_validator('url')
     @classmethod
@@ -35,6 +36,7 @@ class TaskUpdate(BaseModel):
     url: Optional[str] = None
     proxy_id: Optional[int] = Field(default=None)  # None=不修改
     os_type: Optional[str] = Field(default=None)
+    maintain_count: Optional[int] = Field(default=None, ge=1, le=20)
 
 
 class TaskStartRequest(BaseModel):

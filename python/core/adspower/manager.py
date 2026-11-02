@@ -43,30 +43,47 @@ def _os_type_to_ua_version(os_type: str) -> Optional[str]:
     return _UA_OS_VERSION_MAP.get(label)
 
 
+# 指纹中声明的虚拟桌面分辨率；浏览器窗口也按此基准计算，避免与宿主显示器绑定
+DESKTOP_SCREEN_WIDTH = 1920
+DESKTOP_SCREEN_HEIGHT = 1080
+
+# 只有桌面系统才声明分辨率，移动端环境不设置
+_DESKTOP_OS_TYPES = {"windows", "mac os x", "linux"}
+
+
 def _build_fingerprint_config(
     os_type: str,
     extra: Optional[Dict[str, Any]] = None,
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """
     根据 os_type 构造 fingerprint_config。
 
-    - os_type 为空：不设置 random_ua，保留 AdsPower 默认行为
-    - os_type 有值：显式设置 random_ua，确保 UA 与 os_type 完全一致
+    - UA 按 os_type 显式指定，避免 UA 平台与浏览器实际内核不一致
+    - WebRTC 由代理 IP 覆盖（proxy），时区/语言/定位均跟随代理 IP
+    - 桌面系统声明固定分辨率，与窗口尺寸使用同一基准
     """
     ua_version = _os_type_to_ua_version(os_type)
-    logger.info(f"[_build_fingerprint_config] os_type={os_type!r} -> ua_version={ua_version!r}, extra={extra}")
-    if not ua_version:
-        result = extra  # 空 os_type，按原样透传（不覆盖 UA）
-        logger.info(f"[_build_fingerprint_config] ua_version 为空，直接返回 extra: {result}")
-        return result
+    desktop_os = (not os_type) or os_type.strip().lower() in _DESKTOP_OS_TYPES
 
-    fc: Dict[str, Any] = {"random_ua": {
-        "ua_browser": ["chrome"],
-        "ua_system_version": [ua_version],
-    }}
+    fc: Dict[str, Any] = {
+        "webrtc": "proxy",
+        "automatic_timezone": "1",
+        "location_switch": "1",
+        "language_switch": "1",
+        "page_language_switch": "1",
+    }
+    if desktop_os:
+        fc["screen_resolution"] = f"{DESKTOP_SCREEN_WIDTH}_{DESKTOP_SCREEN_HEIGHT}"
+    if ua_version:
+        fc["random_ua"] = {
+            "ua_browser": ["chrome"],
+            "ua_system_version": [ua_version],
+        }
+
     if extra:
-        fc = {**extra, **fc}  # extra 的其他指纹字段优先，random_ua 由 os_type 覆盖
-    logger.info(f"[_build_fingerprint_config] 最终返回: {fc}")
+        fc = {**extra, **fc}  # random_ua / 分辨率由 os_type 决定，其余字段保留 extra
+
+    logger.info(f"[_build_fingerprint_config] os_type={os_type!r} -> {fc}")
     return fc
 
 
@@ -482,7 +499,7 @@ class AdsPowerManager:
                 proxy_soft=proxy_soft,
                 remark=f"重建自 {profile_id}",
                 os_type=os_type,
-                no_proxy=(not bool(proxyid)),
+                no_proxy=(not bool(proxyid or proxy_host)),
             )
             new_id = None
             if create_result.get("code") == 0:

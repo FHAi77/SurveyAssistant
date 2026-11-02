@@ -45,14 +45,20 @@ class AdsPowerClient:
         self.client = httpx.AsyncClient(timeout=self.timeout)
 
     def configure(self, api_url: str = None, api_key: str = None, timeout: int = None) -> None:
-        """动态更新客户端配置（api_url / api_key / timeout），并重建底层 httpx 客户端。"""
+        """动态更新客户端配置（api_url / api_key / timeout）。
+
+        仅在 timeout 变化（或 client 已关闭）时才重建 httpx client：
+        httpx.AsyncClient 构造需要加载系统证书链，Windows 下可达数秒，
+        每次关闭/启动窗口都重建会让单个窗口操作多花 5s 以上。
+        """
         if api_url is not None:
             self.api_url = api_url.rstrip("/")
         if api_key is not None:
             self.api_key = api_key
-        if timeout is not None:
-            self.timeout = float(timeout)
-        # 重建 client 以使 timeout 生效
+        new_timeout = self.timeout if timeout is None else float(timeout)
+        if self.client is not None and not self.client.is_closed and new_timeout == self.timeout:
+            return
+        self.timeout = new_timeout
         self.client = httpx.AsyncClient(timeout=self.timeout)
 
     async def close(self):
@@ -84,14 +90,22 @@ class AdsPowerClient:
             响应 JSON 数据
         """
         url = f"{self.api_url}{endpoint}"
-        logger.info(f"AdsPower API 请求: {method} {url}")
         kwargs.setdefault("headers", {})
         kwargs["headers"].update(self._headers())
+        auth = "yes" if self.api_key else "no"
+        auth_info = f"[auth={auth}"
+        if self.api_key:
+            auth_info += f", auth=Bearer {self.api_key[:4]}**** (len={len(self.api_key)})]"
+        else:
+            auth_info += "]"
+        logger.info(f"AdsPower API 请求: {method} {url} {auth_info}")
         try:
             response = await self.client.request(method, url, timeout=self.timeout, **kwargs)
             response.raise_for_status()
             data = response.json()
-            logger.info(f"AdsPower API 响应: {data}")
+            code = data.get("code", "?") if isinstance(data, dict) else "?"
+            msg = str(data.get("msg", ""))[:80] if isinstance(data, dict) else str(data)[:80]
+            logger.info(f"AdsPower API 响应: code={code}, msg={msg}")
             return data
         except httpx.TimeoutException as e:
             logger.error(f"请求超时（{self.timeout}s）: {e}")
@@ -108,6 +122,42 @@ class AdsPowerClient:
         except Exception as e:
             logger.error(f"请求异常: {e}")
             return {"error": f"请求异常: {str(e)}"}
+
+    async def verify_api_access(self) -> Dict[str, Any]:
+        """
+        用 /api/v2/browser-tags/list（不需要 profile 参数）验证 api_key 是否有效。
+        错误分类：
+          - 未配置 api_key  → "未填写 API Key"
+          - 格式错误 / 匹配失败 → "API Key 无效"
+          - 网络不可达 → "无法连接到 AdsPower Browser"
+          - code != 0 其他 → 具体 msg
+        """
+        if not self.api_key:
+            return {"ok": False, "message": "未填写 AdsPower API Key"}
+
+        # 先用 /status 确认端口可达
+        status = await self.status()
+        if status.get("error"):
+            return {
+                "ok": False,
+                "message": status.get("error") or "无法连接到 AdsPower Browser",
+                "connect_error": True,
+            }
+
+        # 再用需要鉴权的 tags/list 确认 key 有效
+        result = await self.tag_list(limit=1, page=1)
+        if isinstance(result, dict) and result.get("code") == 0:
+            return {"ok": True, "message": "连接成功"}
+
+        msg = (result.get("msg") if isinstance(result, dict) else "") or str(result)
+        msg_lower = msg.lower()
+        if "require api-key" in msg_lower:
+            return {"ok": False, "message": "未填写 API Key"}
+        if "api key mismatch" in msg_lower:
+            return {"ok": False, "message": "API Key 无效（分组密钥不匹配）"}
+        if isinstance(result, dict) and result.get("error"):
+            return {"ok": False, "message": result["error"]}
+        return {"ok": False, "message": msg or "连接失败"}
 
     # ==================== 状态接口 ====================
 
@@ -364,13 +414,18 @@ class AdsPowerClient:
         if ipchecker:
             payload["ipchecker"] = ipchecker
         
-        # 使用 user_proxy_config 配置代理（新方式）
-        if proxy_soft and proxy_soft != "other":
+        # 代理配置统一走 user_proxy_config（AdsPower v2 以此字段为准）
+        # 注意：proxy_soft="other" 表示自定义代理，必须携带 host/port 等字段
+        if no_proxy:
+            payload["user_proxy_config"] = {"proxy_soft": "no_proxy"}
+        elif proxy_soft:
             user_proxy_config: Dict[str, Any] = {"proxy_soft": proxy_soft}
             if proxy_type and proxy_type != "none":
                 user_proxy_config["proxy_type"] = proxy_type
-                user_proxy_config["proxy_host"] = proxy_host
-                user_proxy_config["proxy_port"] = proxy_port
+                if proxy_host:
+                    user_proxy_config["proxy_host"] = proxy_host
+                if proxy_port:
+                    user_proxy_config["proxy_port"] = proxy_port
                 if proxy_user:
                     user_proxy_config["proxy_user"] = proxy_user
                 if proxy_password:
@@ -387,8 +442,6 @@ class AdsPowerClient:
             }
         if proxyid:
             payload["proxyid"] = proxyid
-        if no_proxy:
-            payload["user_proxy_config"] = {"proxy_soft": "no_proxy"}
         if tabs:
             payload["tabs"] = tabs
         if fingerprint_config:
@@ -476,8 +529,11 @@ class AdsPowerClient:
         if ipchecker is not None:
             payload["ipchecker"] = ipchecker
         
-        # 使用 user_proxy_config 配置代理（新方式）
-        if proxy_soft and proxy_soft != "other":
+        # 代理配置统一走 user_proxy_config（AdsPower v2 以此字段为准）
+        # 注意：proxy_soft="other" 表示自定义代理，必须携带 host/port 等字段
+        if no_proxy:
+            payload["user_proxy_config"] = {"proxy_soft": "no_proxy"}
+        elif proxy_soft:
             user_proxy_config: Dict[str, Any] = {"proxy_soft": proxy_soft}
             if proxy_type is not None and proxy_type != "none":
                 user_proxy_config["proxy_type"] = proxy_type
@@ -490,8 +546,6 @@ class AdsPowerClient:
                 if proxy_password:
                     user_proxy_config["proxy_password"] = proxy_password
             payload["user_proxy_config"] = user_proxy_config
-        elif no_proxy:
-            payload["user_proxy_config"] = {"proxy_soft": "no_proxy"}
         elif proxy_type is not None:
             payload["proxy"] = {"type": proxy_type}
             if proxy_host:

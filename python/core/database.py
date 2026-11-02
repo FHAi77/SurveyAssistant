@@ -7,11 +7,17 @@
 负责数据库连接、表创建和会话管理
 """
 import aiosqlite
+import asyncio
 import shutil
 import sys
 from pathlib import Path
 
 from core.config import settings
+
+# 全局写锁 — 所有对 DB 的写操作（INSERT / UPDATE / DELETE / CREATE / ALTER）都必须获取此锁，
+# 彻底避免 SQLite WAL 模式下并发写入导致的 database is locked。
+# 读操作不受影响（WAL 允许并发读），无需获取此锁。
+db_write_lock = asyncio.Lock()
 
 
 def _get_db_path() -> Path:
@@ -78,10 +84,16 @@ def get_db_directory() -> Path:
     return db_path.parent
 
 
-async def _configure_db(db):
-    """统一配置数据库连接：WAL 模式 + 等待锁超时（避免 concurrent lock 报错）"""
-    await db.execute("PRAGMA journal_mode=WAL")
-    await db.execute("PRAGMA busy_timeout=10000")
+async def _configure_db(db, init_wal: bool = False):
+    """统一配置数据库连接：等待锁超时 + 行工厂。
+
+    journal_mode 是数据库文件的持久属性，只需在初始化时设置一次。
+    每次新建连接都执行 PRAGMA journal_mode=WAL 会在其它连接打开时
+    阻塞数秒（sqlite 需要短暂独占），显著拖慢窗口启动/补窗。
+    """
+    if init_wal:
+        await db.execute("PRAGMA journal_mode=WAL")
+    await db.execute("PRAGMA busy_timeout=30000")
     db.row_factory = aiosqlite.Row
 
 
@@ -90,7 +102,7 @@ async def create_tables():
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     async with aiosqlite.connect(db_path) as db:
-        await _configure_db(db)
+        await _configure_db(db, init_wal=True)
         # 获取现有表及其列（用于迁移旧 schema）
         async with db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -119,6 +131,10 @@ async def create_tables():
                 await db.execute("ALTER TABLE tasks ADD COLUMN enable_vision_cache INTEGER DEFAULT 0")
             if "auto_stop_keywords" not in existing_cols:
                 await db.execute("ALTER TABLE tasks ADD COLUMN auto_stop_keywords TEXT")
+            if "maintain_count" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN maintain_count INTEGER NOT NULL DEFAULT 1")
+            if "keep_running" not in existing_cols:
+                await db.execute("ALTER TABLE tasks ADD COLUMN keep_running INTEGER NOT NULL DEFAULT 0")
 
         # 迁移 browsers 表
         if "browsers" in existing_tables:
@@ -181,6 +197,8 @@ async def create_tables():
                 task_prompt TEXT,
                 enable_vision_cache INTEGER DEFAULT 0,
                 auto_stop_keywords TEXT,
+                maintain_count INTEGER NOT NULL DEFAULT 1,
+                keep_running INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )

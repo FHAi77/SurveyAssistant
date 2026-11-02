@@ -111,6 +111,20 @@ async def lifespan(app: FastAPI):
     # 从数据库加载配置到全局 settings 对象
     await _load_settings_to_global()
 
+    # 后端重启后恢复 keep_running=1 的窗口自动维持
+    try:
+        from core.engine.window_keeper import window_keeper
+        await window_keeper.restore_all()
+    except Exception as e:
+        logger.warning(f"恢复窗口自动维持失败: {e}")
+
+    # 启动重启关键词巡检
+    try:
+        from core.engine.restart_watcher import restart_watcher
+        await restart_watcher.start()
+    except Exception as e:
+        logger.warning(f"启动重启关键词巡检失败: {e}")
+
     # 检查授权状态
     if settings.license.auto_verify_on_startup:
         logger.info("正在检查授权状态...")
@@ -132,6 +146,10 @@ async def lifespan(app: FastAPI):
 
     # 关闭时清理资源
     logger.info("正在关闭 Survey Assistant...")
+    from core.engine.restart_watcher import restart_watcher
+    await restart_watcher.shutdown()
+    from core.engine.window_keeper import window_keeper
+    await window_keeper.shutdown()
     from core.adspower.client import shutdown_default_client
     await shutdown_default_client()
     await adspower_manager.close()

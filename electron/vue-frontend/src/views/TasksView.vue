@@ -73,7 +73,11 @@
             </div>
           </el-descriptions-item>
           <el-descriptions-item label="OS 类型">{{ currentTask.os_type || '默认（Windows）' }}</el-descriptions-item>
+          <el-descriptions-item label="保持窗口数量">{{ currentTask.maintain_count || 1 }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatDateTime(currentTask.created_at) }}</el-descriptions-item>
+          <el-descriptions-item v-if="currentTask.error_message" label="维持提示" :span="3">
+            <span style="color:#e6a23c">{{ currentTask.error_message }}</span>
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 
@@ -83,9 +87,15 @@
           <div class="card-header">
             <span>浏览器窗口</span>
             <div>
-              <el-button size="small" type="primary" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">
-                打开窗口
+              <el-button size="small" type="primary" :loading="startingKeep" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">
+                启动
               </el-button>
+              <el-button size="small" type="danger" plain :loading="stoppingKeep" :disabled="!currentTask.keep_running" @click="handleStopKeep">
+                停止
+              </el-button>
+              <el-tag v-if="currentTask.keep_running" type="success" size="small" style="margin: 0 4px">
+                自动维持中（保持 {{ currentTask.maintain_count || 1 }} 个）
+              </el-tag>
               <el-button
                 size="small"
                 type="warning"
@@ -95,9 +105,13 @@
               >
                 关闭所有窗口
               </el-button>
-              <el-button size="small" type="danger" plain :loading="deletingAll" @click="handleDeleteAllBrowsers">
-                删除所有记录
-              </el-button>
+              <el-tooltip :disabled="!currentTask.keep_running" content="自动维持中，请先点击停止" placement="top">
+                <span>
+                  <el-button size="small" type="danger" plain :loading="deletingAll" :disabled="!!currentTask.keep_running" @click="handleDeleteAllBrowsers">
+                    删除所有记录
+                  </el-button>
+                </span>
+              </el-tooltip>
             </div>
           </div>
         </template>
@@ -208,39 +222,14 @@
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
         </el-form-item>
+        <el-form-item label="保持窗口数量">
+          <el-input-number v-model="createForm.maintain_count" :min="1" :max="20" />
+          <div class="form-hint">点击「启动」后自动维持该数量的运行窗口，窗口被关闭会自动补充</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showCreateDialog = false">取消</el-button>
         <el-button type="primary" @click="submitCreate" :loading="submitting">创建</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- ========== 启动任务对话框 ========== -->
-    <el-dialog v-model="showStartDialog" title="启动任务" width="500px">
-      <el-form :model="startForm" label-width="100px">
-        <el-form-item label="任务名称">
-          <el-input :model-value="currentTask?.name" disabled />
-        </el-form-item>
-        <el-form-item label="窗口数量">
-          <el-input-number v-model="startForm.count" :min="1" :max="20" />
-          <div class="form-hint">本次启动的独立窗口数量（1-20）</div>
-        </el-form-item>
-        <el-form-item label="问卷链接">
-          <el-input :model-value="currentTask?.url" disabled />
-        </el-form-item>
-        <el-form-item label="代理配置">
-          <el-input :model-value="currentTask?.proxy_name || '不使用代理'" disabled />
-        </el-form-item>
-        <el-form-item label="OS 类型">
-          <el-select v-model="startForm.os_type" placeholder="默认桌面系统（Windows）" clearable style="width: 100%">
-            <el-option v-for="opt in osOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-          </el-select>
-          <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="showStartDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitStart" :loading="submitting">确认启动</el-button>
       </template>
     </el-dialog>
 
@@ -272,6 +261,10 @@
             <el-option v-for="opt in osOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
           <div class="form-hint">设置新窗口的模拟操作系统，影响 User-Agent</div>
+        </el-form-item>
+        <el-form-item label="保持窗口数量">
+          <el-input-number v-model="editForm.maintain_count" :min="1" :max="20" />
+          <div class="form-hint">自动维持的运行窗口数量，修改后下一轮维持检查生效</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -416,18 +409,18 @@ const osOptions = computed(() => isOctoMode.value ? octoSupportedOs : allOsOptio
 const licenseInfo = ref({ is_activated: false, is_trial: false, days_remaining: 0, is_expired: true })
 
 const showCreateDialog = ref(false)
-const showStartDialog = ref(false)
 const showEditDialog = ref(false)
 const showAutomationConfig = ref(false)
 const automationConfigTaskId = ref(null)
 const automationConfigTaskName = ref('')
+const startingKeep = ref(false)
+const stoppingKeep = ref(false)
 
 const createFormRef = ref(null)
 const editFormRef = ref(null)
 
-const createForm = ref({ name: '', url: '', proxy_id: null, os_type: '' })
-const startForm = ref({ count: 1, os_type: '' })
-const editForm = ref({ id: null, name: '', url: '', proxy_id: null, os_type: '' })
+const createForm = ref({ name: '', url: '', proxy_id: null, os_type: '', maintain_count: 1 })
+const editForm = ref({ id: null, name: '', url: '', proxy_id: null, os_type: '', maintain_count: 1 })
 
 const formRules = {
   name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
@@ -486,7 +479,7 @@ const openCreateDialog = async () => {
     await loadActiveBrowser()
   }
   await loadProxies()
-  createForm.value = { name: '', url: '', proxy_id: null, os_type: '' }
+  createForm.value = { name: '', url: '', proxy_id: null, os_type: '', maintain_count: 1 }
   showCreateDialog.value = true
 }
 
@@ -500,6 +493,7 @@ const submitCreate = async () => {
       url: createForm.value.url,
       proxy_id: createForm.value.proxy_id || null,
       os_type: createForm.value.os_type || '',
+      maintain_count: createForm.value.maintain_count || 1,
     }
     await api('/tasks', { method: 'POST', _body: data })
     ElMessage.success('任务创建成功')
@@ -517,80 +511,23 @@ const submitCreate = async () => {
   }
 }
 
-const handleStart = (task) => {
+const handleStart = async (task) => {
   if (!licenseInfo.value.is_activated || licenseInfo.value.is_expired) {
     ElMessage.warning('需要有效授权才能启动任务，请先购买授权')
     return
   }
   currentTask.value = task
-  startForm.value.count = 1
-  startForm.value.os_type = task.os_type || ''
-  showStartDialog.value = true
-}
-
-const submitStart = async () => {
-  submitting.value = true
+  startingKeep.value = true
   try {
-    const res = await api(`/tasks/${currentTask.value.id}/start`, {
-      method: 'POST',
-      _body: { count: startForm.value.count, os_type: startForm.value.os_type }
-    })
-    const r = res.data
-
-    const allFailures = [
-      ...(r.failed_reuse || []),
-      ...(r.failed_new || []),
-      ...(r.failed_new_from_limit || []),
-    ]
-
-    const successCount = (r.reused?.length || 0) + 
-                         (r.created?.length || 0) + 
-                         (r.reused_from_limit?.length || 0)
-
-    if (allFailures.length > 0 && successCount === 0) {
-      // 全部失败
-      const lines = allFailures.map(f => {
-        const id = f.browser_id || f.index || f.profile_id || '?'
-        return `窗口 ${id}: ${f.reason}`
-      })
-      ElMessage.error({
-        message: `启动失败：\n${lines.join('\n')}`,
-        duration: 0,
-        showClose: true,
-      })
-    } else if (allFailures.length > 0 && successCount > 0) {
-      // 部分成功
-      const lines = allFailures.map(f => {
-        const id = f.browser_id || f.index || f.profile_id || '?'
-        return `窗口 ${id}: ${f.reason}`
-      })
-      ElMessage.warning({
-        message: `成功启动 ${successCount} 个窗口，失败 ${allFailures.length} 个：\n${lines.join('\n')}`,
-        duration: 0,
-        showClose: true,
-      })
-    } else if (successCount > 0) {
-      // 全部成功
-      const parts = [
-        r.reused?.length ? `复用 ${r.reused.length} 个窗口` : '',
-        r.created?.length ? `新建 ${r.created.length} 个窗口` : '',
-        r.reused_from_limit?.length ? `复用已有 Profile ${r.reused_from_limit.length} 个窗口` : '',
-      ].filter(Boolean)
-      ElMessage.success(parts.join('；') || '操作完成')
-    } else {
-      // 没有成功也没有失败（异常情况）
-      ElMessage.warning('启动操作完成，但未创建任何窗口')
-    }
-
-    showStartDialog.value = false
-    loadTasks()
+    const res = await api(`/tasks/${task.id}/keep/start`, { method: 'POST' })
+    const d = res.data || {}
+    currentTask.value.keep_running = 1
+    currentTask.value.maintain_count = d.maintain_count || currentTask.value.maintain_count || 1
+    ElMessage.success(`已启动，自动维持 ${d.maintain_count || 1} 个窗口，正在补齐…`)
     if (isDetailPage.value) {
-      refreshBrowsers()
-      // 如果有成功启动的窗口，重新开始轮询
-      if (successCount > 0) {
-        startStatusPoll()
-        emit('automation-change', true) // 通知 App 开始全局轮询
-      }
+      await refreshBrowsers()
+      startStatusPoll()
+      emit('automation-change', true) // 通知 App 开始全局轮询
     }
   } catch (error) {
     const errDetail = error.data?.detail || error.data?.error || error.message
@@ -598,19 +535,28 @@ const submitStart = async () => {
     if (errType === 'LICENSE_REQUIRED') {
       await loadLicenseInfo()
     }
-    const isBrowserError = String(errDetail).includes('AdsPower') ||
-      String(errDetail).includes('Octo') ||
-      String(errDetail).includes('指纹浏览器') ||
-      String(errDetail).includes('BrowserProviderError')
     ElMessage.error({
-      message: isBrowserError
-        ? `${errDetail}\n请到「系统配置 → 指纹浏览器设置」检查浏览器配置。`
-        : `启动失败：${errDetail}`,
+      message: `启动失败：${typeof errDetail === 'string' ? errDetail : (errDetail?.message || '未知错误')}`,
       duration: 0,
       showClose: true,
     })
   } finally {
-    submitting.value = false
+    startingKeep.value = false
+  }
+}
+
+const handleStopKeep = async () => {
+  if (!currentTask.value) return
+  stoppingKeep.value = true
+  try {
+    await api(`/tasks/${currentTask.value.id}/keep/stop`, { method: 'POST' })
+    currentTask.value.keep_running = 0
+    ElMessage.success('已停止自动维持（已开启的窗口不受影响）')
+    await refreshBrowsers()
+  } catch (error) {
+    ElMessage.error('停止失败: ' + error.message)
+  } finally {
+    stoppingKeep.value = false
   }
 }
 
@@ -623,6 +569,7 @@ const handleEdit = async (task) => {
     url: task.url,
     proxy_id: task.proxy_id || null,
     os_type: task.os_type || '',
+    maintain_count: task.maintain_count || 1,
   }
   showEditDialog.value = true
 }
@@ -637,6 +584,7 @@ const submitEdit = async () => {
       url: editForm.value.url,
       proxy_id: editForm.value.proxy_id || null,
       os_type: editForm.value.os_type || '',
+      maintain_count: editForm.value.maintain_count || 1,
     }
     await api(`/tasks/${editForm.value.id}`, { method: 'PUT', _body: data })
     ElMessage.success('任务更新成功')
@@ -723,7 +671,7 @@ const handleCloseBrowser = async (browserId) => {
     ElMessage.success('浏览器已关闭')
     await refreshBrowsers()
     // 检查是否还有运行中的窗口
-    const hasRunning = browsers.value.some(b => b.status === 'running')
+    const hasRunning = (currentTask.value?.browsers || []).some(b => b.status === 'running')
     emit('automation-change', hasRunning)
   } catch (error) {
     if (error !== 'cancel') {
@@ -939,10 +887,10 @@ const startStatusPoll = () => {
   statusPollTimer = setInterval(async () => {
     if (!isDetailPage.value || !currentTask.value) return
     
-    // 检查是否有运行中的窗口
+    // 检查是否有运行中的窗口；自动维持中即使没有运行窗口也要继续轮询（窗口可能正在补开）
     const hasRunningBrowser = (currentTask.value?.browsers || []).some(b => b.status === 'running')
-    if (!hasRunningBrowser) {
-      // 没有运行中的窗口，停止轮询
+    if (!hasRunningBrowser && !currentTask.value?.keep_running) {
+      // 没有运行中的窗口且未在自动维持，停止轮询
       stopStatusPoll()
       return
     }
@@ -1037,6 +985,21 @@ const refreshBrowsers = async () => {
   try {
     const response = await api(`/tasks/${currentTask.value.id}`)
     const data = response.data
+    const prevKeep = currentTask.value.keep_running ? 1 : 0
+    // 同步任务级标量字段（维持状态、窗口计数、提示信息）
+    currentTask.value.keep_running = data.keep_running ? 1 : 0
+    currentTask.value.maintain_count = data.maintain_count ?? 1
+    currentTask.value.running_windows = data.running_windows ?? 0
+    currentTask.value.total_windows = data.total_windows ?? 0
+    currentTask.value.error_message = data.error_message || null
+    // 维持因环境上限等原因被后端自动停止时给出提示
+    if (prevKeep === 1 && currentTask.value.keep_running === 0 && data.error_message) {
+      ElMessage.warning({
+        message: data.error_message,
+        duration: 0,
+        showClose: true,
+      })
+    }
     // 原地替换 browsers 数组，保证 Vue 响应式正确更新表格行
     if (currentTask.value.browsers) {
       currentTask.value.browsers.splice(0, currentTask.value.browsers.length,
