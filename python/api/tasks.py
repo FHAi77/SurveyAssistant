@@ -328,13 +328,13 @@ async def delete_task(task_id: int, db: aiosqlite.Connection = Depends(get_db)):
 @router.post("/{task_id}/start")
 async def start_task(task_id: int, body: dict = None, db: aiosqlite.Connection = Depends(get_db)):
     """
-    启动任务：优先复用已有的空闲窗口，不够时再新建。
+    启动任务：优先复用所有空闲窗口，不够时再新建。
 
     复用逻辑：
-    1. 查 DB 中 task 关联的窗口，选出 status != 'running' 的空闲记录
-    2. 查 AdsPower 当前活跃的 profile 列表
-    3. 空闲记录中 profile_uuid 在活跃列表里的 -> 直接启动并更新 DB
-    4. 不够 count 时新建并启动
+    1. 优先使用本任务名下的空闲窗口
+    2. 不够时接管其他任务已关闭的窗口，并把这些窗口的归属更新到当前任务
+    3. 再复用 AdsPower 中存在但数据库未记录的 profile
+    4. 仍不够 count 时新建并启动
     """
     license_info = license_client.get_license_info()
     if not license_info["is_activated"] or license_info["is_expired"]:

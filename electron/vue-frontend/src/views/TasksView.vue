@@ -87,15 +87,16 @@
           <div class="card-header">
             <span>浏览器窗口</span>
             <div>
-              <el-button size="small" type="primary" :loading="startingKeep" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">
+              <el-button v-if="!currentTask.keep_running" size="small" type="primary" :loading="startingKeep" @click="handleStart(currentTask)" :disabled="!licenseInfo.is_activated || licenseInfo.is_expired">
                 启动
               </el-button>
-              <el-button size="small" type="danger" plain :loading="stoppingKeep" :disabled="!currentTask.keep_running" @click="handleStopKeep">
+              <el-button v-else size="small" type="danger" plain :loading="stoppingKeep" @click="handleStopKeep">
                 停止
               </el-button>
-              <el-tag v-if="currentTask.keep_running" type="success" size="small" style="margin: 0 4px">
+              <el-tag v-if="currentTask.keep_running" type="success" size="small" style="margin: 0 8px">
                 自动维持中（保持 {{ currentTask.maintain_count || 1 }} 个）
               </el-tag>
+              <span v-if="currentTask.keep_running" style="display:inline-block;width:12px"></span>
               <el-button
                 size="small"
                 type="warning"
@@ -107,7 +108,7 @@
               </el-button>
               <el-tooltip :disabled="!currentTask.keep_running" content="自动维持中，请先点击停止" placement="top">
                 <span>
-                  <el-button size="small" type="danger" plain :loading="deletingAll" :disabled="!!currentTask.keep_running" @click="handleDeleteAllBrowsers">
+                  <el-button size="small" type="danger" plain :loading="deletingAll" :disabled="!!currentTask.keep_running" style="margin-left:8px" @click="handleDeleteAllBrowsers">
                     删除所有记录
                   </el-button>
                 </span>

@@ -6,7 +6,8 @@
 
 职责：
 1. launch_windows_for_task：为任务补齐 N 个窗口的共享启动逻辑
-   （HTTP 接口 start_task 与自动维持循环共用，优先复用已关闭窗口，不够再新建）
+   （HTTP 接口 start_task 与自动维持循环共用，优先复用空闲窗口，
+   本任务记录不够时接管其他任务已关闭的窗口并更新归属，不够再新建）
 2. WindowKeeper：每个任务一个后台协程，周期性检查运行中窗口数，
    低于任务的 maintain_count 时自动补窗；连续多轮因 AdsPower 环境
    上限失败时自动停止维持并写入 error_message 提示。
@@ -87,13 +88,16 @@ async def launch_windows_for_task(
     prefer_browser_id: Optional[int] = None,
 ) -> dict:
     """
-    为任务补齐 count 个窗口：优先复用已关闭窗口，不够再新建。
+    为任务补齐 count 个窗口：优先复用空闲窗口，不够再新建。
 
     复用逻辑：
-    1. 查 DB 中 task 关联的窗口，选出 status != 'running' 的空闲记录
-    2. 查 AdsPower 当前活跃的 profile 列表
-    3. 空闲记录中 profile_uuid 在活跃列表里的 -> 直接启动并更新 DB
-    4. 不够 count 时新建并启动
+    1. 查 DB 中该任务名下的空闲窗口记录
+    2. 不够时接管其他任务已关闭的窗口记录，并把 task_id 改到当前任务
+    3. 再复用 AdsPower 中存在、但数据库没有记录的 profile
+    4. 仍不够 count 时新建并启动
+
+    正在被其他任务使用（status='running'）的环境不会被接管；
+    处于自动维持（keep_running=1）的任务的关闭记录也不会被抢走。
 
     prefer_browser_id：指定优先复用的窗口记录（关键词重启时用它保证
     用原 profile、原 browser_id 重新拉起，而不是随便挑一个空闲记录）。
@@ -142,29 +146,46 @@ async def launch_windows_for_task(
 
     if provider == "adspower":
         # ── AdsPower 路径 ──────────────────────────────────────────────────────
-        # 查 DB 中该 task 的空闲窗口（状态非 running 且有 profile_uuid）
+        # 启动任务后，该任务拥有所有空闲窗口的使用权：
+        # 1. 优先复用本任务的空闲记录
+        # 2. 本任务记录不够时，接管其他任务已关闭的窗口（并把 task_id 改到当前任务）
+        # 3. 再复用 AdsPower 中存在、但数据库没有记录的 profile
+        # 正在被其他任务占用的环境（status='running'）不接管，避免误关别人窗口。
         idle_records = []
         async with db.execute(
             """
-            SELECT id, profile_uuid FROM browsers
-            WHERE task_id = ? AND status != 'running' AND profile_uuid IS NOT NULL AND profile_uuid != ''
+            SELECT b.id, b.profile_uuid,
+                   CASE WHEN b.task_id = ? THEN 0 ELSE 1 END AS foreign_flag
+            FROM browsers b
+            LEFT JOIN tasks t ON b.task_id = t.id
+            WHERE b.profile_uuid IS NOT NULL AND b.profile_uuid != ''
+              AND b.status != 'running'
+              AND (
+                    b.task_id = ?
+                 OR (b.status = 'closed' AND COALESCE(t.keep_running, 0) = 0)
+              )
+            ORDER BY foreign_flag ASC, b.id DESC
             """,
-            (task_id,)
+            (task_id, task_id)
         ) as cursor:
             async for row in cursor:
-                idle_records.append({"id": row[0], "profile_uuid": row[1]})
+                idle_records.append({
+                    "id": row[0],
+                    "profile_uuid": row[1],
+                    "foreign": bool(row[2]),
+                })
 
+        own_idle = [r for r in idle_records if not r["foreign"]]
         if prefer_browser_id is not None:
             # 关键词重启：优先复用被关掉的那条记录（保证原 profile / 原 browser_id）
             idle_records.sort(key=lambda r: 0 if r["id"] == prefer_browser_id else 1)
 
-        if len(idle_records) >= count:
-            # 空闲记录已足够：跳过全量 profile 列表请求（省一次 API 往返，
+        if len(own_idle) >= count:
+            # 本任务空闲记录已足够：跳过全量 profile 列表请求（省一次 API 往返，
             # 避免与启动请求抢限频）。若该环境其实已被删除，启动会失败并清掉这条
             # 记录，下一轮维持自动补建新窗口。
             all_profiles = []
-            all_profile_ids = None
-            reuse_list = idle_records[:count]
+            reuse_list = [r for r in idle_records if not r["foreign"]][:count]
             reuse_from_existing = []
             need_new = 0
             logger.info(
@@ -175,33 +196,48 @@ async def launch_windows_for_task(
             all_profiles = await adspower_manager.get_all_profiles()
             all_profile_ids = {p.get("profile_id") for p in all_profiles if p.get("profile_id")}
 
+            # 任何任务正在使用的环境都不能接管
+            busy_profile_ids = set()
+            async with db.execute(
+                "SELECT profile_uuid FROM browsers WHERE status = 'running' "
+                "AND profile_uuid IS NOT NULL AND profile_uuid != ''"
+            ) as cursor:
+                async for row in cursor:
+                    busy_profile_ids.add(row[0])
+
             logger.info(
                 f"[launch_windows {task_id}] DB idle records: {idle_records}, "
                 f"AdsPower profiles ({len(all_profile_ids)}): {all_profile_ids}"
             )
 
-            # 复用：仅复用 DB 中该任务的 idle 记录，最多复用 count 个
-            reuse_list = [
-                r for r in idle_records
-                if r["profile_uuid"] in all_profile_ids
-            ][:count]
+            # 先本任务、后其他任务的空闲记录，按 profile 去重，最多复用 count 个
+            reuse_list = []
+            seen_profiles = set()
+            for rec in idle_records:
+                pid = rec["profile_uuid"]
+                if pid in seen_profiles or pid not in all_profile_ids or pid in busy_profile_ids:
+                    continue
+                seen_profiles.add(pid)
+                reuse_list.append(rec)
+                if len(reuse_list) >= count:
+                    break
 
-            # 从 AdsPower 中选未在本任务使用过的 profile 复用
-            db_task_profile_ids = set()
+            # AdsPower 中存在、但数据库没有任何记录的 profile：同样归当前任务使用
+            tracked_profile_ids = set()
             async with db.execute(
-                "SELECT profile_uuid FROM browsers WHERE task_id = ? AND profile_uuid IS NOT NULL AND profile_uuid != ''",
-                (task_id,)
+                "SELECT profile_uuid FROM browsers "
+                "WHERE profile_uuid IS NOT NULL AND profile_uuid != ''"
             ) as cursor:
                 async for row in cursor:
-                    db_task_profile_ids.add(row[0])
+                    tracked_profile_ids.add(row[0])
 
             reuse_from_existing = [
                 p for p in all_profiles
-                if p.get("profile_id") and p["profile_id"] not in db_task_profile_ids
+                if p.get("profile_id")
+                and p["profile_id"] not in tracked_profile_ids
+                and p["profile_id"] not in busy_profile_ids
             ]
-
-            remaining = max(count - len(reuse_list), 0)
-            reuse_from_existing = reuse_from_existing[:remaining]
+            reuse_from_existing = reuse_from_existing[:max(count - len(reuse_list), 0)]
             need_new = max(count - len(reuse_list) - len(reuse_from_existing), 0)
             logger.info(
                 f"[launch_windows {task_id}] count={count}, reuse_list={len(reuse_list)}, "
@@ -219,9 +255,16 @@ async def launch_windows_for_task(
         logger.info(f"[launch_windows {task_id}] Octo mode | 每次启动全新会话，需要新建 {count} 个窗口")
 
     # ── 复用已有窗口：启动并更新 DB ──────────────────────────────────────────
+    reuse_failed = 0  # 复用失败数（profile 已被删除等），就地新建补齐
     for rec in reuse_list:
         browser_id, profile_id = rec["id"], rec["profile_uuid"]
         try:
+            if rec.get("foreign"):
+                # 接管其他任务的窗口：清理同 profile 的旧记录，避免一个环境对应多条记录
+                await db.execute(
+                    "DELETE FROM browsers WHERE profile_uuid = ? AND id != ? AND status != 'running'",
+                    (profile_id, browser_id),
+                )
             result = await browser_manager.launch_for_task(
                 browser_id=browser_id,
                 task_id=task_id,
@@ -238,12 +281,12 @@ async def launch_windows_for_task(
             await db.execute(
                 """
                 UPDATE browsers SET
-                    status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ?,
+                    task_id = ?, status = ?, ws_endpoint = ?, started_at = ?, profile_uuid = ?,
                     provider = ?, proxy_snapshot = ?, fingerprint_snapshot = ?, provider_response = ?
                 WHERE id = ?
                 """,
                 (
-                    'running', ws, started, result.profile_id or profile_id,
+                    task_id, 'running', ws, started, result.profile_id or profile_id,
                     result.provider,
                     json.dumps(result.proxy_snapshot, ensure_ascii=False),
                     json.dumps(result.fingerprint_snapshot, ensure_ascii=False),
@@ -266,6 +309,7 @@ async def launch_windows_for_task(
                 await db.commit()
             except Exception:
                 pass
+            reuse_failed += 1
             logger.error(f"[launch_windows {task_id}] 复用空闲窗口失败 profile={profile_id}: {e}\n{traceback.format_exc()}")
             failed_reuse.append({"browser_id": browser_id, "profile_id": profile_id, "reason": str(e)})
 
@@ -326,11 +370,20 @@ async def launch_windows_for_task(
                 await db.commit()
             except Exception:
                 pass
+            reuse_failed += 1
             # 区分来源：包含 provider_response 且 error 在 AdsPower 已知错误列表中 → AdsPower 问题
             raw_msg = str(e)
             classified = classify_launch_error(raw_msg, profile_id, "AdsPower 环境")
             logger.error(f"[launch_windows {task_id}] 复用已有 Profile 失败 profile={profile_id}: {classified}\n{traceback.format_exc()}")
             failed_reuse.append({"profile_id": profile_id, "reason": classified})
+
+    # 复用失败的（如 profile 已在 AdsPower 被删除）就地新建补齐，不等下一轮维持
+    need_new += reuse_failed
+    if reuse_failed:
+        logger.info(
+            f"[launch_windows {task_id}] {reuse_failed} 个窗口复用失败，"
+            f"本轮新建补齐，need_new={need_new}"
+        )
 
     # ── 新建窗口 ─────────────────────────────────────────────────────────────
     for i in range(max(need_new, 0)):
@@ -351,6 +404,7 @@ async def launch_windows_for_task(
                     os_type=os_type_override or os_type or "",
                     no_proxy=(not bool(proxyid or proxy_host)),
                     remark=f"任务 {task_id} 第 {i + 1} 个窗口",
+                    webrtc_mode=active_launch_cfg.get("webrtc_mode") or "ip",
                 )
                 logger.info(f"[launch_windows {task_id}] create_result: {create_result}")
                 if create_result.get("code") != 0:

@@ -50,23 +50,45 @@ DESKTOP_SCREEN_HEIGHT = 1080
 # 只有桌面系统才声明分辨率，移动端环境不设置
 _DESKTOP_OS_TYPES = {"windows", "mac os x", "linux"}
 
+# 字体白名单：只暴露西文字体，屏蔽系统中文字体（微软雅黑/宋体/黑体等），
+# 避免页面通过字体探测识别出中文系统，与 en-US 语言和代理 IP 不一致。
+# 名称必须是 AdsPower 字体列表（docs/adspower-appendix.md「字体」章节）中存在的字体。
+_WINDOWS_SAFE_FONTS = [
+    "Arial", "Arial Black", "Calibri", "Calibri Light", "Cambria", "Cambria Math",
+    "Candara", "Candara Light", "Comic Sans MS", "Consolas", "Constantia", "Corbel",
+    "Corbel Light", "Courier New", "Ebrima", "Franklin Gothic Medium", "Gabriola",
+    "Georgia", "Impact", "Lucida Console", "Lucida Sans Unicode", "Microsoft Sans Serif",
+    "Palatino Linotype", "Segoe Print", "Segoe Script", "Segoe UI", "Segoe UI Black",
+    "Segoe UI Semibold", "Sylfaen", "Symbol", "Tahoma", "Times New Roman", "Trebuchet MS",
+    "Verdana", "Webdings", "Wingdings", "Marlett",
+]
+_MAC_SAFE_FONTS = [
+    "Arial", "Arial Black", "Avenir", "Avenir Next", "Baskerville", "Courier",
+    "Courier New", "Didot", "Futura", "Geneva", "Georgia", "Helvetica", "Helvetica Neue",
+    "Lucida Grande", "Menlo", "Monaco", "Optima", "Palatino", "PT Sans", "Symbol",
+    "Times", "Times New Roman", "Trebuchet MS", "Verdana",
+]
+
 
 def _build_fingerprint_config(
     os_type: str,
     extra: Optional[Dict[str, Any]] = None,
+    webrtc_mode: str = "ip",
 ) -> Dict[str, Any]:
     """
     根据 os_type 构造 fingerprint_config。
 
     - UA 按 os_type 显式指定，避免 UA 平台与浏览器实际内核不一致
-    - WebRTC 由代理 IP 覆盖（proxy），时区/语言/定位均跟随代理 IP
+    - WebRTC 按全局配置：ip 用代理 IP 替换真实 IP / disabled 禁用
+    - 字体只暴露西文字体白名单，屏蔽中文等 CJK 字体，避免字体探测暴露中文系统
+    - 时区/语言/定位均跟随代理 IP
     - 桌面系统声明固定分辨率，与窗口尺寸使用同一基准
     """
     ua_version = _os_type_to_ua_version(os_type)
     desktop_os = (not os_type) or os_type.strip().lower() in _DESKTOP_OS_TYPES
 
     fc: Dict[str, Any] = {
-        "webrtc": "proxy",
+        "webrtc": "proxy" if webrtc_mode == "ip" else "disabled",
         "automatic_timezone": "1",
         "location_switch": "1",
         "language_switch": "1",
@@ -74,6 +96,7 @@ def _build_fingerprint_config(
     }
     if desktop_os:
         fc["screen_resolution"] = f"{DESKTOP_SCREEN_WIDTH}_{DESKTOP_SCREEN_HEIGHT}"
+        fc["fonts"] = _MAC_SAFE_FONTS if (os_type or "").strip().lower() == "mac os x" else _WINDOWS_SAFE_FONTS
     if ua_version:
         fc["random_ua"] = {
             "ua_browser": ["chrome"],
@@ -266,7 +289,7 @@ class AdsPowerManager:
         country: str,
         headless: bool = False,
         launch_args: Optional[List[str]] = None,
-        delete_cache: bool = True,
+        delete_cache: bool = False,
         task_url: Optional[str] = None,
         proxy_type: str = "",
         proxy_host: str = "",
@@ -277,6 +300,7 @@ class AdsPowerManager:
         proxy_soft: str = "other",
         fingerprint_config: Optional[Dict[str, Any]] = None,
         os_type: str = "",
+        webrtc_mode: str = "ip",
     ) -> BrowserInstance:
         """
         启动浏览器环境。
@@ -295,7 +319,7 @@ class AdsPowerManager:
             country: 国家代码
             headless: 是否无头模式
             launch_args: 启动参数列表
-            delete_cache: 启动时清除缓存（默认 True）
+            delete_cache: 启动时清除缓存（默认 False，保留 profile 历史状态）
             task_url: 启动后打开的 URL
             proxy_type: 代理类型
             proxy_host: 代理主机
@@ -350,6 +374,7 @@ class AdsPowerManager:
                     proxyid=proxyid,
                     proxy_soft=proxy_soft,
                     os_type=os_type,
+                    webrtc_mode=webrtc_mode,
                 )
 
                 # 3. 同步任务配置到 profile（使用新 profile_id 若已重建）
@@ -365,6 +390,7 @@ class AdsPowerManager:
                     proxy_soft=proxy_soft,
                     fingerprint_config=fingerprint_config,
                     os_type=os_type,
+                    webrtc_mode=webrtc_mode,
                 )
 
                 # 4. 启动浏览器
@@ -427,6 +453,7 @@ class AdsPowerManager:
         proxyid: str,
         proxy_soft: str = "other",
         os_type: str = "",
+        webrtc_mode: str = "ip",
     ) -> str:
         """
         检查 profile 的 UA 是否与目标 OS 类型匹配。
@@ -500,6 +527,7 @@ class AdsPowerManager:
                 remark=f"重建自 {profile_id}",
                 os_type=os_type,
                 no_proxy=(not bool(proxyid or proxy_host)),
+                webrtc_mode=webrtc_mode,
             )
             new_id = None
             if create_result.get("code") == 0:
@@ -625,6 +653,7 @@ class AdsPowerManager:
         remark: str = "",
         os_type: str = "",
         no_proxy: bool = False,
+        webrtc_mode: str = "ip",
     ) -> Dict[str, Any]:
         """
         创建新的浏览器环境
@@ -646,12 +675,13 @@ class AdsPowerManager:
             remark: 备注
             os_type: 操作系统类型 ("Windows" / "Mac OS X" / "Android" / "iOS" / "Linux")，
                     配合 random_ua 生成对应系统的随机 UA
+            webrtc_mode: WebRTC 策略，disabled 禁用 / ip 使用代理 IP 覆盖
 
         返回:
             创建响应
         """
         # 根据 os_type 构造 fingerprint_config，确保 UA 与操作系统一致
-        fingerprint_config = _build_fingerprint_config(os_type, fingerprint_config)
+        fingerprint_config = _build_fingerprint_config(os_type, fingerprint_config, webrtc_mode)
 
         return await self.client.profile_create(
             name=name,
@@ -722,6 +752,7 @@ class AdsPowerManager:
         proxy_soft: str = "other",
         fingerprint_config: Optional[Dict[str, Any]] = None,
         os_type: str = "",
+        webrtc_mode: str = "ip",
     ) -> bool:
         """
         将任务配置同步到 AdsPower 浏览器环境。
@@ -747,7 +778,7 @@ class AdsPowerManager:
             是否同步成功
         """
         # 根据 os_type 构造 fingerprint_config，确保 UA 与操作系统一致
-        fc = _build_fingerprint_config(os_type, fingerprint_config)
+        fc = _build_fingerprint_config(os_type, fingerprint_config, webrtc_mode)
 
         no_proxy = not bool(proxyid or proxy_type)
 

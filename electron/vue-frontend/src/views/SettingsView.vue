@@ -89,6 +89,13 @@
             <el-input-number v-model="switchForm.adspower.desktop_height_ratio" :min="50" :max="80" />
             <div class="form-hint">按指纹声明的 1920x1080 计算，默认 80%（约 864 高），避免窗口贴近屏幕边缘</div>
           </el-form-item>
+          <el-form-item label="WebRTC">
+            <el-select v-model="switchForm.adspower.webrtc_mode" style="width: 100%">
+              <el-option label="替换（使用代理 IP）" value="ip" />
+              <el-option label="禁用（网站拿不到 IP）" value="disabled" />
+            </el-select>
+            <div class="form-hint">替换：用代理 IP 覆盖真实 WebRTC IP；禁用后网站拿不到任何 IP。仅对新建/重建的环境生效</div>
+          </el-form-item>
         </el-form>
 
         <!-- Octo 配置 -->
@@ -118,6 +125,13 @@
           <el-form-item label="窗口高度比例 (%)">
             <el-input-number v-model="switchForm.octo.desktop_height_ratio" :min="50" :max="80" />
             <div class="form-hint">按 1920x1080 基准计算，默认 80%（约 864 高）</div>
+          </el-form-item>
+          <el-form-item label="WebRTC">
+            <el-select v-model="switchForm.octo.webrtc_mode" style="width: 100%">
+              <el-option label="替换（使用代理 IP）" value="ip" />
+              <el-option label="禁用（网站拿不到 IP）" value="disabled" />
+            </el-select>
+            <div class="form-hint">仅对之后新建的临时会话生效</div>
           </el-form-item>
         </el-form>
       </div>
@@ -430,6 +444,7 @@ const switchForm = reactive({
     launch_timeout: 120,
     desktop_width_ratio: 66.7,
     desktop_height_ratio: 80,
+    webrtc_mode: 'ip',
   },
   octo: {
     api_url: 'http://localhost:58888',
@@ -437,6 +452,7 @@ const switchForm = reactive({
     start_page: 'https://ipinfo.io/json',
     desktop_width_ratio: 66.7,
     desktop_height_ratio: 80,
+    webrtc_mode: 'ip',
   },
 })
 
@@ -459,10 +475,11 @@ const openBrowserSwitchDialog = () => {
     const cfg = current.connection_config || {}
     const launchCfg = current.default_launch_config || {}
     switchForm.adspower.api_url = cfg.api_url || 'http://localhost:50325'
-    switchForm.adspower.api_key = ''
+    switchForm.adspower.api_key = cfg.api_key || ''
     switchForm.adspower.launch_timeout = cfg.launch_timeout || 120
     switchForm.adspower.desktop_width_ratio = launchCfg.desktop_width_ratio || 66.7
     switchForm.adspower.desktop_height_ratio = launchCfg.desktop_height_ratio || 80
+    switchForm.adspower.webrtc_mode = launchCfg.webrtc_mode === 'disabled' ? 'disabled' : 'ip'
   } else if (current?.provider === 'octo_one_time') {
     const cfg = current.connection_config || {}
     const launchCfg = current.default_launch_config || {}
@@ -471,6 +488,7 @@ const openBrowserSwitchDialog = () => {
     switchForm.octo.start_page = launchCfg.start_page || 'https://ipinfo.io/json'
     switchForm.octo.desktop_width_ratio = launchCfg.desktop_width_ratio || 66.7
     switchForm.octo.desktop_height_ratio = launchCfg.desktop_height_ratio || 80
+    switchForm.octo.webrtc_mode = launchCfg.webrtc_mode === 'disabled' ? 'disabled' : 'ip'
   }
   switchStep.value = 1
   testResult.value = null
@@ -504,6 +522,7 @@ const buildDefaultLaunchConfig = () => {
     return {
       desktop_width_ratio: switchForm.adspower.desktop_width_ratio,
       desktop_height_ratio: switchForm.adspower.desktop_height_ratio,
+      webrtc_mode: switchForm.adspower.webrtc_mode,
     }
   }
   return {
@@ -511,6 +530,7 @@ const buildDefaultLaunchConfig = () => {
     start_page: switchForm.octo.start_page || '',
     desktop_width_ratio: switchForm.octo.desktop_width_ratio,
     desktop_height_ratio: switchForm.octo.desktop_height_ratio,
+    webrtc_mode: switchForm.octo.webrtc_mode,
   }
 }
 

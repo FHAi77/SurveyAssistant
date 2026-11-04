@@ -7,7 +7,7 @@
 职责：
 1. 对配置了「重启关键词」的任务，周期性巡检其运行中窗口的所有标签页
    （通过 Chrome DevTools Protocol，排除 AdsPower 启动页等无效标签）
-2. 页面加载完成（document.readyState == 'complete'）且正文命中关键词时，
+2. 标签页 URL（解码后）或正文命中关键词时（不等待页面加载完成），
    立即关闭该窗口并重新拉起同一个窗口（原 profile / 原 browser_id）
 3. 若关闭前答题引擎正在运行，重新拉起后自动恢复自动化
 
@@ -18,7 +18,7 @@ import asyncio
 import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import aiohttp
 import aiosqlite
@@ -240,12 +240,17 @@ class RestartKeywordWatcher:
                 ws_url = tab.get("webSocketDebuggerUrl") or ""
                 if not ws_url:
                     continue
+                # 先查 URL：解码后包含关键词直接重启，无需再读页面正文
+                tab_url = unquote(tab.get("url") or "", errors="replace")
+                if tab_url:
+                    m = cfg["regex"].search(tab_url)
+                    if m:
+                        await self._handle_hit(cfg, browser, tab, m.group(0))
+                        return
                 data = await self._read_tab(ws_url)
                 if not data:
                     continue
-                # 等待页面加载完成：loading 状态的标签本轮跳过，下一轮再看
-                if data.get("ready") != "complete":
-                    continue
+                # 不等待页面加载完成，只要正文已有内容就匹配关键词
                 text = data.get("text") or ""
                 if not text:
                     continue

@@ -262,6 +262,7 @@ def _normalize_launch_defaults(config: Optional[Dict[str, Any]]) -> Dict[str, An
         "debug_port": bool(current.get("debug_port", True)),   # Octo 需要
         "timeout": int(current.get("timeout", 60)),             # Octo 需要
         "start_page": current.get("start_page") or "https://ipinfo.io/json",  # Octo 启动页 URL，默认检测 IP
+        "webrtc_mode": "disabled" if current.get("webrtc_mode") == "disabled" else "ip",
         "desktop_width_ratio": min(max(float(current.get("desktop_width_ratio") or 66.7), 50.0), 90.0),
         "desktop_height_ratio": min(max(float(current.get("desktop_height_ratio") or 80), 50.0), 80.0),
     }
@@ -464,7 +465,9 @@ class AdsPowerProvider:
         adspower_manager.client.configure(api_url=api_url, api_key=api_key, timeout=launch_timeout)
 
         defaults = request.default_launch_config or {}
-        delete_cache = True  # 始终清理缓存，由 AdsPower 客户端管理 profile 限制
+        # 默认保留 profile 的浏览状态（cookie / 历史 / 本地存储），
+        # 只有显式配置 delete_cache=true 时才每次清空，避免每次启动都是全新设备
+        delete_cache = bool(defaults.get("delete_cache", False))
         # 无头模式跟随启动配置，默认 False（有头），否则 AdsPower 窗口不可见
         headless = bool(defaults.get("headless", False))
 
@@ -494,6 +497,7 @@ class AdsPowerProvider:
                 proxy_soft=request.proxy_config.proxy_soft,
                 os_type=request.os_type or "",
                 launch_args=launch_args,
+                webrtc_mode=defaults.get("webrtc_mode") or "ip",
             )
             return LaunchResult(
                 ok=True,
@@ -576,11 +580,13 @@ class OctoOneTimeProvider:
     def _build_octo_fingerprint(
         self,
         os_type: str,
+        webrtc_mode: str = "ip",
     ) -> Dict[str, Any]:
         """
         根据 os_type 组装 Octo fingerprint 对象，生成随机但合理的指纹参数。
 
         每次启动都会生成不同的指纹，避免被网站检测到是同一个浏览器。
+        webrtc_mode: ip 用代理 IP 替换 / disabled 禁用
         """
         # Octo 只支持 win / mac / android，不支持 iOS / Linux / Android (Android 直接映射)
         os_map = {
@@ -686,7 +692,7 @@ class OctoOneTimeProvider:
             "languages": {"type": "ip"},
             "timezone": {"type": "ip"},
             "geolocation": {"type": "ip"},
-            "webrtc": {"type": "ip"},
+            "webrtc": {"type": "ip" if webrtc_mode == "ip" else "disabled"},
             "cpu": random.choice(cpu_cores),
             "ram": ram,
             "noise": {
@@ -806,6 +812,7 @@ class OctoOneTimeProvider:
         # 组装 fingerprint
         fingerprint = self._build_octo_fingerprint(
             os_type=request.os_type,
+            webrtc_mode=defaults.get("webrtc_mode") or "ip",
         )
 
         # 组装 profile_data
