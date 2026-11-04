@@ -68,13 +68,21 @@ let mainWindow = null;
 let pythonProcess = null;
 
 const PYTHON_PORT = 7898;
-// Python 脚本路径（开发模式专用，Windows 风格）
-const PYTHON_SCRIPT = path.join(__dirname, '..', 'python', 'main.py').replace(/\//g, '\\');
+// Python 脚本路径（开发模式专用）
+// Windows 下沿用反斜杠，macOS / Linux 保持原生的正斜杠路径
+const PYTHON_SCRIPT = process.platform === 'win32'
+  ? path.join(__dirname, '..', 'python', 'main.py').replace(/\//g, '\\')
+  : path.join(__dirname, '..', 'python', 'main.py');
 
 // 判断是否为打包模式（由 electron-builder 生成）
 // 打包模式下 Python 后端位于 resources/survey_backend
+// Windows 下为 survey_backend.exe，macOS / Linux 下为无后缀的可执行文件
 const PACKAGED_PYTHON_EXE = isPackaged
-  ? path.join(process.resourcesPath, 'survey_backend', 'survey_backend.exe').replace(/\//g, '\\')
+  ? path.join(
+      process.resourcesPath,
+      'survey_backend',
+      process.platform === 'win32' ? 'survey_backend.exe' : 'survey_backend'
+    )
   : null;
 
 /**

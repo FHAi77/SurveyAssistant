@@ -8,10 +8,12 @@
     "electron:dev": "electron . --dev",
     "electron:build": "electron-builder",
     "electron:build:win": "electron-builder --win",
+    "electron:build:mac": "electron-builder --mac",
     "vue:dev": "cd vue-frontend && npm run dev",
     "vue:build": "cd vue-frontend && npm run build",
     "build": "npm run vue:build && npm run electron:build",
-    "build:win": "npm run vue:build && npm run electron:build:win"
+    "build:win": "npm run vue:build && npm run electron:build:win",
+    "build:mac": "npm run vue:build && npm run electron:build:mac"
   },
   "author": "Survey Assistant Team",
   "license": "MIT",
@@ -72,6 +74,17 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Survey Assistant"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "artifactName": "${productName}.${ext}"
     }
   }
 }
